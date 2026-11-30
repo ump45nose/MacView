@@ -4,7 +4,9 @@ import MVFoundation
 import MVIO
 import MVServices
 import MVSettings
+#if DEBUG
 import MVTestSupport
+#endif
 import os
 
 /// App 的生命周期：启动服务容器、生成菜单、管理阅读窗口，退出时有时限地关闭服务。
@@ -259,7 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await FileOpsSelfTest.prepareStartupRecoveryIfNeeded(supportDirectory: supportDirectory)
         #endif
         try? FileManager.default.removeItem(at: cacheDirectory.appending(path: "rendered", directoryHint: .isDirectory))
+        #if DEBUG
         if isMock { return CoreServices.makeMock() }
+        #endif
         let pixels = NSScreen.screens.map { $0.frame.size.applying(.init(scaleX: $0.backingScaleFactor, y: $0.backingScaleFactor)) }
         let bounds = PixelSize(width: Int(pixels.map(\.width).max() ?? 3840), height: Int(pixels.map(\.height).max() ?? 2160))
         let pythonLib = Bundle.main.resourceURL?.appending(path: "PluginSupport/python", directoryHint: .isDirectory)
