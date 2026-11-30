@@ -248,8 +248,9 @@ enum SelfTestSupport {
     }
 
     static func warpPointer(toScreen point: NSPoint) {
-        let displayHeight = NSScreen.screens.first?.frame.maxY ?? 0
+        let displayHeight = NSScreen.screens.first?.frame.height ?? 0
         CGWarpMouseCursorPosition(CGPoint(x: point.x, y: displayHeight - point.y))
+        CGAssociateMouseAndMouseCursorPosition(1)
     }
 
     static func warpAndMove(window: NSWindow, locationInWindow point: NSPoint) {

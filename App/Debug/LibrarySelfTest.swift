@@ -57,7 +57,13 @@ final class LibrarySelfTest {
             log.check(false, "资料库自检需要真实服务、资料库和窗口"); exit(log.summarize())
         }
         self.services = services; self.library = library; self.controller = controller; self.window = window
-        window.setContentSize(NSSize(width: 1360, height: 820))
+        let desiredSize = NSSize(width: 1360, height: 820)
+        if let visible = TestPresentation.screen?.visibleFrame {
+            let maxContent = window.contentRect(forFrameRect: visible.insetBy(dx: 8, dy: 8)).size
+            window.setContentSize(NSSize(width: min(desiredSize.width, maxContent.width), height: min(desiredSize.height, maxContent.height)))
+        } else {
+            window.setContentSize(desiredSize)
+        }
         TestPresentation.place(window)
         window.makeKeyAndOrderFront(nil)
         TestPresentation.activateIfAllowed()
@@ -202,7 +208,8 @@ final class LibrarySelfTest {
         _ = await until("书架列出 5 本") { self.shelfView.items.count == 5 }
         let outline = tableView(in: bookmarks.view)
         guard let bravoRow = shelfView.items.firstIndex(where: { $0.name == "bravo" }), let start = shelfView.rowPointInWindow(bravoRow) else { throw Failure(description: "书架里没有 bravo") }
-        try await drag(from: start, to: outline.convert(NSPoint(x: outline.bounds.midX, y: 30), to: nil), source: shelfView)
+        let dropRect = outline.visibleRect
+        try await drag(from: start, to: outline.convert(NSPoint(x: dropRect.midX, y: dropRect.midY), to: nil), source: shelfView)
         let dropped = await until("拖进书签") { await self.tree() == "bravo" }
         log.check(dropped, "C2.7 从书架拖一本书进书签面板：\(await tree())")
         guard dropped else { throw Failure(description: "书架拖入书签失败，停止依赖该书签的后续断言") }
@@ -364,7 +371,8 @@ final class LibrarySelfTest {
         log.check(listB != nil && playlist.items.isEmpty && texts(in: playlist.view).contains(String(localized: "列表是空的")), "C2.4 ⋯“新建播放列表”新建并切到它，Esc 保留默认名：\(playlist.lists.map(\.name))")
         try await click(rowPoint(pageTable, 0))
         try await click(rowPoint(pageTable, 2), flags: .command)
-        try await drag(from: rowPoint(pageTable, 0), to: listTable.convert(NSPoint(x: listTable.bounds.midX, y: 30), to: nil), source: pageList.collection)
+        let listDrop = listTable.visibleRect
+        try await drag(from: rowPoint(pageTable, 0), to: listTable.convert(NSPoint(x: listDrop.midX, y: listDrop.midY), to: nil), source: pageList.collection)
         log.check(await until("拖进列表 B") { (try? await self.items(self.listB)) == ["charlie.zip!/001.png", "charlie.zip!/003.png"] }, "C2.8 页面列表拖 2 页进列表 B：\(try await items(listB))")
         try await click(rowPoint(pageTable, 1))
         try await click(rowPoint(pageTable, 2), flags: .shift)
@@ -860,31 +868,75 @@ final class LibrarySelfTest {
         guard NSApp.isActive, window.isKeyWindow else {
             throw Failure(description: "拖放前没有前台和键盘焦点（active=\(NSApp.isActive), key=\(window.isKeyWindow)）；本轮不判定产品拖放")
         }
+        window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         source?.clearLastDragSession()
         // AppKit 拖放管理器读取全局指针位置；合成事件本身不会移动指针。
         let cursor = NSEvent.mouseLocation
         defer { movePointer(toScreen: cursor) }
-        movePointer(toScreen: window.convertPoint(toScreen: start))
+        let startScreen = window.convertPoint(toScreen: start)
+        let endScreen = window.convertPoint(toScreen: end)
+        movePointer(toScreen: startScreen)
+        try? await Task.sleep(for: .milliseconds(30))
         eventNumber += 1
         let number = eventNumber
         var lostForeground = false
+        var releaseCursor = startScreen
+        let dist = hypot(end.x - start.x, end.y - start.y)
+        let initFraction: CGFloat = dist > 12 ? 12 / dist : 0.25
+        let initPoint = NSPoint(x: start.x + (end.x - start.x) * initFraction, y: start.y + (end.y - start.y) * initFraction)
         await withCheckedContinuation { continuation in
-            var step = 0
+            var phase = 0 // 0=启动拖动，1=等拖动会话建立，2=平滑移向落点，3=落点停留并重申指针，4=松手
+            var waitTicks = 0
+            var sweepStep = 0
+            var dwellStep = 0
             var lastPoint = start
+            let sweepTotal = 10
+            let dwellTotal = 3
             // mouseDown 走应用事件队列，由 NSApp.sendEvent 正常分发；跟踪循环期间也要继续投递完整手势。
-            let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+            let timer = Timer(timeInterval: 0.04, repeats: true) { timer in
                 let finished = MainActor.assumeIsolated {
                     lostForeground = lostForeground || !NSApp.isActive || !self.window.isKeyWindow
-                    step += 1
-                    if step <= 8, !lostForeground {
-                        let t = CGFloat(step) / 8
-                        let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+                    if lostForeground {
+                        NSApp.postEvent(self.mouse(.leftMouseUp, at: lastPoint, in: self.window, number: number), atStart: false)
+                        continuation.resume()
+                        return true
+                    }
+                    switch phase {
+                    case 0:
+                        lastPoint = initPoint
+                        self.movePointer(toScreen: self.window.convertPoint(toScreen: initPoint))
+                        NSApp.postEvent(self.mouse(.leftMouseDragged, at: initPoint, in: self.window, number: number), atStart: false)
+                        phase = source != nil ? 1 : 2
+                    case 1:
+                        if source?.lastDragSession != nil || waitTicks >= 25 {
+                            phase = 2
+                        } else {
+                            waitTicks += 1
+                            let nudge = min(initFraction + CGFloat(waitTicks) * 0.01, 0.3)
+                            let point = NSPoint(x: start.x + (end.x - start.x) * nudge, y: start.y + (end.y - start.y) * nudge)
+                            lastPoint = point
+                            self.movePointer(toScreen: self.window.convertPoint(toScreen: point))
+                            NSApp.postEvent(self.mouse(.leftMouseDragged, at: point, in: self.window, number: number), atStart: false)
+                        }
+                    case 2:
+                        sweepStep += 1
+                        let t = CGFloat(sweepStep) / CGFloat(sweepTotal)
+                        let point = NSPoint(x: initPoint.x + (end.x - initPoint.x) * t, y: initPoint.y + (end.y - initPoint.y) * t)
                         lastPoint = point
                         self.movePointer(toScreen: self.window.convertPoint(toScreen: point))
                         NSApp.postEvent(self.mouse(.leftMouseDragged, at: point, in: self.window, number: number), atStart: false)
-                    } else if step >= 12 || lostForeground {
-                        NSApp.postEvent(self.mouse(.leftMouseUp, at: lastPoint, in: self.window, number: number), atStart: false)
+                        if sweepStep >= sweepTotal { phase = 3 }
+                    case 3:
+                        dwellStep += 1
+                        lastPoint = end
+                        self.movePointer(toScreen: endScreen)
+                        NSApp.postEvent(self.mouse(.leftMouseDragged, at: end, in: self.window, number: number), atStart: false)
+                        if dwellStep >= dwellTotal { phase = 4 }
+                    default:
+                        self.movePointer(toScreen: endScreen)
+                        releaseCursor = NSEvent.mouseLocation
+                        NSApp.postEvent(self.mouse(.leftMouseUp, at: end, in: self.window, number: number), atStart: false)
                         continuation.resume()
                         return true
                     }
@@ -893,9 +945,17 @@ final class LibrarySelfTest {
                 if finished { timer.invalidate() }
             }
             RunLoop.main.add(timer, forMode: .common)
+            NSApp.postEvent(mouse(.mouseMoved, at: start, in: window, number: number), atStart: false)
             NSApp.postEvent(mouse(.leftMouseDown, at: start, in: window, number: number), atStart: false)
         }
-        try? await Task.sleep(for: .milliseconds(400))
+        if let source {
+            _ = await SelfTestSupport.waitUntil(timeout: .seconds(2), interval: .milliseconds(25)) {
+                source.lastDragEnded != nil
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        } else {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
         let finishedSession = source?.lastDragSession?.session
         guard !lostForeground, NSApp.isActive, window.isKeyWindow else {
             throw Failure(description: "拖放期间丢失前台或键盘焦点；已结束本轮手势，不判定产品拖放")
@@ -903,7 +963,9 @@ final class LibrarySelfTest {
         if source != nil, finishedSession == nil {
             throw Failure(description: "书架/页面列表的 mouseDown 没有建立真实拖动会话；检查自检事件路径，尚未到达面板放下阶段")
         }
-
+        if let ended = source?.lastDragEnded, ended.operation.isEmpty {
+            print("INFO 拖动会话未被目标接收 start=\(startScreen) end=\(endScreen) releaseCursor=\(releaseCursor) endedAt=\(ended.screenPoint) window=\(window.frame)")
+        }
     }
 
     private func movePointer(toScreen point: NSPoint) { SelfTestSupport.warpPointer(toScreen: point) }

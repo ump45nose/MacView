@@ -318,7 +318,6 @@ S6 留给关口 G6：
 后续自检稳定性加固（发布前清理审查记录，暂不改）：
 - 自检脆弱项（10 项）：`ViewerSelfTest` 预载翻页单帧硬阈值、`ScriptSelfTest` 慢事件翻页单帧阈值、`VideoPreviewSelfTest` Debug 耗时硬阈值、`AppearanceSelfTest` `settings.json` 500 ms 热重载超时、`PluginSelfTest`/`ScriptSelfTest` 主线程卡顿与停止超时、`PluginPanelSelfTest` WKWebView 跨进程耗时阈值、`FileOpsSelfTest` S5 全机网卡流量统计、`SessionSelfTest` 固定 2.5 s 睡眠后强杀、`DataTransferSelfTest` 120 ms 主线程计时器采样、`DockSelfTest` 分隔线拖动后首击吞错与 `InputSelfTest` 锁屏检测。改法：固定睡眠改为等待状态，单帧阈值改为中位数或放宽，严格耗时交给 mvbench。
 - Core 单测里仍依赖墙钟或固定睡眠的用例（MVTestSupport 冷热访问计时、LibraryLoading、FileReading、ReaderSession 防抖、VirtualBookSession/MVServices 的 `Task.yield` 轮数、MVPipeline/VideoPreview/MVIO/MVCache/插件与脚本取消等），改法同上；已改的有 Finder 排序（数据快照）、10 秒期限（可注入）和三处性能红线（移到 mvbench）。
-- `-MVLibrarySelfTest` 的 C2.7“从书架拖一本书进书签面板”在 `a2c74fd` 上同样失败（`sandbox_extension_consume failed` 后超时，22 通过 2 失败），待查。
 
 ## P0 需求与任务的对应
 

@@ -100,6 +100,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     /// 可见区还是空的时候通知被跳过，等视图出现或下一次绘制再试。
     private var visibleThumbnailsPending = false
     private(set) var lastDragSession: (session: NSDraggingSession, writers: [any NSPasteboardWriting])?
+    private(set) var lastDragEnded: (screenPoint: NSPoint, operation: NSDragOperation)?
     #endif
 
     init(pipeline: any ImagePipeline, settings: any SettingsStore, style: CollectionStyle, itemExtent: Double, secondColumn: String, thumbSize: CGSize) {
@@ -126,7 +127,10 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             self?.lastDragSession = (session, writers)
             #endif
         }
-        canvas.onDragSessionEnded = { operation in
+        canvas.onDragSessionEnded = { [weak self] operation in
+            #if DEBUG
+            self?.lastDragEnded = (.zero, operation)
+            #endif
             (NSApp.delegate as? AppDelegate)?.fileOps?.dragSessionEnded(operation: operation)
         }
         canvas.onVisibleRangeChange = { [weak self] in self?.onVisibleRangeChange?($0.margin) }
@@ -610,6 +614,9 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        #if DEBUG
+        lastDragEnded = (screenPoint, operation)
+        #endif
         pendingTableWriters.removeAll()
         (NSApp.delegate as? AppDelegate)?.fileOps?.dragSessionEnded(operation: operation)
     }
@@ -640,7 +647,10 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         return rowPointInWindow(index)
     }
 
-    func clearLastDragSession() { lastDragSession = nil }
+    func clearLastDragSession() {
+        lastDragSession = nil
+        lastDragEnded = nil
+    }
 
     func cellText(row: Int) -> [String] {
         (0..<table.numberOfColumns).compactMap { column in
