@@ -318,25 +318,6 @@ import Testing
         #expect(opened == 1)
     }
 
-    @Test("C1.19 Mock 也迁移未打开的书和虚拟书页，目标记忆优先")
-    func mockSettingsRelocateByPrefix() async {
-        let from = tree.location("A"), to = tree.location("renamed")
-        let book = from.appending("folder"), archive = from.appending("book.zip")
-        let virtual = Location.playlist(UUID())
-        let destination = BookMemory(book: to.appending("folder"), lastPageIndex: 99)
-        let store = MockSettingsStore(memories: [
-            BookMemory(book: book, settings: BookSettings(pageMode: .double), lastPage: book.appending("3.jpg"), lastPageIndex: 2),
-            BookMemory(book: archive, settings: BookSettings(pageMode: .single), lastPage: Location(root: from.root, layers: [from.layers[0] + ["book.zip"], ["3.jpg"]]), lastPageIndex: 2),
-            BookMemory(book: virtual, lastPage: book.appending("3.jpg")), destination,
-        ])
-        await store.relocateBookMemory(from: from, to: to)
-        #expect(await store.bookMemory(for: book) == nil)
-        #expect(await store.bookMemory(for: archive) == nil)
-        #expect(await store.bookMemory(for: destination.book) == destination)
-        #expect(await store.bookMemory(for: to.appending("book.zip"))?.lastPage == Location(root: to.root, layers: [to.layers[0] + ["book.zip"], ["3.jpg"]]))
-        #expect(await store.bookMemory(for: virtual)?.lastPage == to.appending("folder").appending("3.jpg"))
-    }
-
     private func wait(_ predicate: () -> Bool) async {
         for _ in 0..<500 {
             if predicate() { return }

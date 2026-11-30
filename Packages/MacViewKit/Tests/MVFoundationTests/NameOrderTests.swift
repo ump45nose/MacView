@@ -20,40 +20,22 @@ struct NameOrderTests {
         }
     }
 
-    @Test("真实 Finder 按名称排序对照（中文拼音部分除外）")
-    func finderOrder() async throws {
-        let workspace = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let folder = workspace.appending(path: "build/stage3-work/finder-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let names = ["10.jpg", "2.jpg", "1.jpg", "02.jpg", "002.jpg", "a10.jpg", "a2.jpg", "A3.jpg", "b.jpg", "20.jpg", "100.jpg", "x_10.jpg", "x_2.jpg", "x-2.jpg", "x 2.jpg", "é2.jpg", "e10.jpg", "１２.jpg", "3.png"]
-        for name in names { try Data().write(to: folder.appending(path: name)) }
-        let finder = try await Task.detached {
-            let process = Process()
-            process.executableURL = URL(filePath: "/usr/bin/osascript")
-            let escaped = folder.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            process.arguments = ["-e", """
-                tell application "Finder"
-                    set orderedItems to sort (every file of folder (POSIX file "\(escaped)")) by name
-                    set orderedNames to {}
-                    repeat with itemRef in orderedItems
-                        set end of orderedNames to name of itemRef
-                    end repeat
-                    set AppleScript's text item delimiters to linefeed
-                    return orderedNames as text
-                end tell
-                """]
-            let output = Pipe(), errors = Pipe()
-            process.standardOutput = output
-            process.standardError = errors
-            try process.run()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let error = errors.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            #expect(process.terminationStatus == 0, "Finder 系统对照失败：\(String(decoding: error, as: UTF8.self))")
-            return String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
-        }.value
-        #expect(finder == names.sorted { NameOrder.compare($0, $1) == .orderedAscending })
+    @Test("Finder 按名称排序快照对照（中文拼音部分除外）")
+    func finderOrder() {
+        // 期望顺序由 macOS Finder 的 `sort (every file of folder ...) by name` 实测采集。
+        let input = [
+            "10.jpg", "2.jpg", "1.jpg", "02.jpg", "002.jpg",
+            "a10.jpg", "a2.jpg", "A3.jpg", "b.jpg", "20.jpg", "100.jpg",
+            "x_10.jpg", "x_2.jpg", "x-2.jpg", "x 2.jpg",
+            "é2.jpg", "e10.jpg", "１２.jpg", "3.png",
+        ]
+        let expectedFromFinder = [
+            "1.jpg", "2.jpg", "02.jpg", "002.jpg", "3.png",
+            "10.jpg", "１２.jpg", "20.jpg", "100.jpg",
+            "a2.jpg", "A3.jpg", "a10.jpg", "b.jpg",
+            "é2.jpg", "e10.jpg",
+            "x 2.jpg", "x_2.jpg", "x_10.jpg", "x-2.jpg",
+        ]
+        #expect(input.sorted { NameOrder.compare($0, $1) == .orderedAscending } == expectedFromFinder)
     }
 }

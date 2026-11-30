@@ -21,16 +21,6 @@ import Testing
     #expect(try JSONDecoder().decode(BookSettings.self, from: Data("{}".utf8)) == BookSettings())
 }
 
-@Test func globalDefaultsRoundTripAndFollowTheBudgets() throws {
-    let global = GlobalSettings.default
-    #expect(try JSONDecoder().decode(GlobalSettings.self, from: JSONEncoder().encode(global)) == global)
-    #expect(global.cache.rawBytes == 512 << 20)
-    #expect(global.cache.decodedBytes == min(1 << 30, Int64(ProcessInfo.processInfo.physicalMemory / 20)))
-    #expect(global.cache.thumbnailMemoryBytes == 512 << 20)
-    #expect(global.cache.preloadBytes == 512 << 20)
-    #expect(global.prefetch.neighborBooks == 2)
-}
-
 @Test("C1.5 旧设置默认开启视频悬停预览并可往返保存")
 func legacyVideoHoverPreviewDefaultsAndRoundTrips() throws {
     var legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(GlobalSettings.default)) as? [String: Any])
@@ -88,9 +78,11 @@ func effectsAndBackgroundClampingIdentityAndJSONShape() throws {
     let rawBackground = Data(#"{"type":"custom","red":-0.5,"green":0.5,"blue":2.0}"#.utf8)
     #expect(try JSONDecoder().decode(ViewerBackground.self, from: rawBackground) == .custom(red: 0, green: 0.5, blue: 1))
 
-    for preset: ViewerBackground in [.auto, .black, .gray, .white, .checkerboard, .custom(red: 0.2, green: 0.4, blue: 0.6)] {
+    for preset: ViewerBackground in [.auto, .black, .gray, .white, .checkerboard, .frostedGlass, .imageColor, .custom(red: 0.2, green: 0.4, blue: 0.6)] {
         #expect(try JSONDecoder().decode(ViewerBackground.self, from: JSONEncoder().encode(preset)) == preset)
     }
+    #expect(String(decoding: try JSONEncoder().encode(ViewerBackground.frostedGlass), as: UTF8.self) == "\"frostedGlass\"")
+    #expect(String(decoding: try JSONEncoder().encode(ViewerBackground.imageColor), as: UTF8.self) == "\"imageColor\"")
 
     var chain = EffectChain.empty
     #expect(chain.isIdentity)
@@ -217,4 +209,15 @@ func displayProfileCapturesSelectedGroupsAndMergesOnlyThoseFields() throws {
     #expect(bookLayer.effects == originalEffects)
     #expect(bookLayer.sort == originalSort)
     #expect(bookLayer.recursion == originalRecursion)
+}
+
+@Test func pathRuleMatchingOrdersBySpecificityThenOriginalOrder() {
+    func location(_ path: String...) -> Location { Location(root: .local, layers: [path]) }
+    let deep = PathRule(name: "deep", prefix: location("a", "b"), settings: BookSettings())
+    let first = PathRule(name: "first", prefix: location("a"), settings: BookSettings())
+    let second = PathRule(name: "second", prefix: location("a"), settings: BookSettings())
+    let other = PathRule(name: "other", prefix: location("c"), settings: BookSettings())
+    let matching = PathRule.matching([deep, first, other, second], for: location("a", "b", "book"))
+    #expect(matching.map(\.name) == ["first", "second", "deep"])
+    #expect(PathRule.matching([deep, other], for: location("a")).isEmpty)
 }

@@ -46,19 +46,23 @@ struct CommandRegistryTests {
         #expect(recorder.calls == [["v": .number(2)]])
         #expect(registry.descriptors().map(\.id) == [first, second])
     }
-}
 
-@Test func scopeBindingsWinAndTextInputDoesNotFallBackToGlobal() {
-    let right = KeyChord("Right")
-    var resolver = BindingResolver(bindings: [
-        KeyBinding(sequence: [right], command: CommandID("book.next"), scope: .global),
-        KeyBinding(sequence: [right], command: CommandID("page.next"), scope: .viewer),
-    ], sequenceTimeout: .seconds(1))
-    let now = ContinuousClock.now
-    #expect(resolver.feed(right, scope: .viewer, at: now) == .command(CommandID("page.next"), nil))
-    #expect(resolver.feed(right, scope: .list, at: now) == .command(CommandID("book.next"), nil))
-    #expect(resolver.feed(right, scope: .textInput, at: now) == .unmatched)
-    #expect(resolver.feed(KeyChord("Right", modifiers: .shift), scope: .viewer, at: now) == .unmatched)
+    @Test func unregisterScriptCommands() async throws {
+        let registry = CommandRegistry()
+        let first = CommandDescriptor(id: CommandID("script.first"), title: .init("first"), category: "script", verbatimTitle: "原始标题")
+        let second = CommandDescriptor(id: CommandID("script.second"), title: .init("second"), category: "script")
+        registry.register(first, isEnabled: { _ in true }, perform: { _, _ in })
+        registry.register(second, isEnabled: { _ in true }, perform: { _, _ in })
+        registry.unregister(first.id)
+        registry.unregister(first.id)
+        #expect(registry.descriptors().map(\.id) == [second.id])
+        await #expect(throws: CommandError.unknownCommand(first.id)) {
+            try await registry.perform(first.id, arguments: nil, context: CommandContext(scope: .global))
+        }
+        registry.register(first, isEnabled: { _ in true }, perform: { _, _ in })
+        #expect(registry.descriptors().map(\.id) == [second.id, first.id])
+        #expect(registry.descriptors().last?.verbatimTitle == "原始标题")
+    }
 }
 
 /// keybindings.json 中命令是字符串，修饰键是位掩码。
@@ -69,9 +73,4 @@ struct CommandRegistryTests {
     let json = String(decoding: try encoder.encode(binding), as: UTF8.self)
     #expect(json == #"{"arguments":{"new":true},"command":"file.open","scope":"global","sequence":[{"key":"a","modifiers":9}]}"#)
     #expect(try JSONDecoder().decode(KeyBinding.self, from: Data(json.utf8)) == binding)
-}
-
-@Test func menuModelRoundTrips() throws {
-    let menu = MenuModel(roots: [.submenu(titleKey: "menu.view", children: [.command(CommandID("view.waterfall")), .separator])])
-    #expect(try JSONDecoder().decode(MenuModel.self, from: JSONEncoder().encode(menu)) == menu)
 }

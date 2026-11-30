@@ -115,19 +115,6 @@ public final class MockSettingsStore: SettingsStore {
         return stream
     }
 
-    /// 替换全部路径规则，供测试和界面开发使用。
-    public func setPathRules(_ rules: [PathRule]) {
-        state.withLock { current in
-            current.rules = rules
-            current.notify(.pathRules)
-        }
-    }
-
-    /// 模拟设置文件解析失败。
-    public func simulateFileError(file: String, message: String) {
-        state.withLock { $0.notify(.fileError(file: file, message: message)) }
-    }
-
     /// 规则前缀的组件数，越大越具体。
     private static func depth(of location: Location) -> Int {
         location.layers.reduce(0) { $0 + $1.count }

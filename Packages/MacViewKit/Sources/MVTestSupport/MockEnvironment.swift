@@ -31,36 +31,20 @@ public struct MockTiming: Sendable {
     }()
 }
 
-/// 卷状态脚本的一步：上一步之后再过 `after`，卷变成 `state`。
-public struct MockVolumeStep: Sendable {
-    public var after: Duration
-    public var state: VolumeState
-    public var stuck: Int
-
-    public init(after: Duration, state: VolumeState, stuck: Int = 0) {
-        self.after = after
-        self.state = state
-        self.stuck = stuck
-    }
-}
-
 public struct MockOptions: Sendable {
     public var tree: MockTree
     public var timing: MockTiming
     /// 访问这些位置时，在固定延迟之后抛出对应的错误。
     public var failures: [Location: IOError]
-    /// 从创建环境起按顺序执行。
-    public var volumeScript: [MockVolumeStep]
     public var settings: GlobalSettings
 
     public init(
         tree: MockTree = .sample, timing: MockTiming = MockTiming(), failures: [Location: IOError] = [:],
-        volumeScript: [MockVolumeStep] = [], settings: GlobalSettings = .default
+        settings: GlobalSettings = .default
     ) {
         self.tree = tree
         self.timing = timing
         self.failures = failures
-        self.volumeScript = volumeScript
         self.settings = settings
     }
 }
@@ -90,14 +74,6 @@ public final class MockEnvironment: Sendable {
         self.volume = volume
         let rate = options.timing.readsPerSecond
         queue = rate > 0 && rate.isFinite ? MockReadQueue(readsPerSecond: rate) : nil
-        if !options.volumeScript.isEmpty {
-            Task {
-                for step in options.volumeScript {
-                    try? await Task.sleep(for: step.after)
-                    volume.set(step.state, stuck: step.stuck)
-                }
-            }
-        }
     }
 
     public var rootLocation: Location { Location(root: tree.root) }

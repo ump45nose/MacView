@@ -179,9 +179,30 @@ func animationsReportFramesAndTimings(_ path: String) async throws {
     #expect(last.image.width == 120 && last.image.height == 80)
 }
 
-@Test func tooShortGIFDelaysBecomeTheDefault() {
-    #expect(FrameTiming.minimumDelay > 0.01)
-    #expect(FrameTiming.defaultDelay == 0.1)
+@Test func tooShortGIFDelaysBecomeTheDefault() throws {
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, 3, nil))
+    CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+    let colors: [(CGFloat, CGFloat, CGFloat)] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    for ((r, g, b), delay) in zip(colors, [0.0, 0.01, 0.05]) {
+        let context = try #require(CGContext(
+            data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        let frame = try #require(context.makeImage())
+        let properties: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay],
+        ]
+        CGImageDestinationAddImage(destination, frame, properties as CFDictionary)
+    }
+    #expect(CGImageDestinationFinalize(destination))
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    #expect(CGImageSourceGetCount(source) == 3)
+    #expect(FrameTiming.delay(source, at: 0) == FrameTiming.defaultDelay)
+    #expect(FrameTiming.delay(source, at: 1) == FrameTiming.defaultDelay)
+    #expect(abs(FrameTiming.delay(source, at: 2) - 0.05) < 0.001)
 }
 
 @Test(.enabled(if: Fixtures.hasLocal(), "运行 make bench ARGS=fixtures 生成大夹具"), arguments: videoFixtures())

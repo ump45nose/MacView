@@ -21,13 +21,6 @@ public final class MockImagePipeline: ImagePipeline {
 
     public let environment: MockEnvironment
     private let plans = Mutex<[SessionID: PrefetchPlan]>([:])
-    private let previewDelay = Mutex<Duration>(.zero)
-
-    /// 每帧交付前的延迟，供界面自检模拟慢取帧与元数据晚到。
-    public var videoPreviewFrameDelay: Duration {
-        get { previewDelay.withLock { $0 } }
-        set { previewDelay.withLock { $0 = newValue } }
-    }
 
     public init(environment: MockEnvironment) {
         self.environment = environment
@@ -134,7 +127,6 @@ public final class MockImagePipeline: ImagePipeline {
                     let size = PixelSize(width: max(1, Int((Double(media.pixelSize.width) * scale).rounded())),
                                          height: max(1, Int((Double(media.pixelSize.height) * scale).rounded())))
                     for index in 0..<VideoPreview.frameCount {
-                        try await self.environment.pause(self.videoPreviewFrameDelay)
                         try Task.checkCancellation()
                         let image = MockArtwork.image(title: Self.title(of: location), caption: "frame \(index + 1)/\(VideoPreview.frameCount)",
                                                       size: size, seed: MockRandom.fnv1a(location.description) &+ UInt64(index) &* 7)

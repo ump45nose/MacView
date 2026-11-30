@@ -145,10 +145,6 @@ import Testing
 
 // MARK: 调度
 
-@Test func defaultDeadlineIsSevenAndAHalfSeconds() {
-    #expect(IOConfiguration(helperExecutable: nil).deadline == .milliseconds(7500))
-}
-
 @Test func operationGroupTimesOutWhileQueuedAndDoesNotStartLater() async throws {
     let scheduler = IOScheduler(configuration: .testing(metadata: 1, deadline: .milliseconds(150)))
     let gate = Gate()

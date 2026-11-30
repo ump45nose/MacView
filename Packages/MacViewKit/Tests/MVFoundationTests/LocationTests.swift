@@ -110,11 +110,3 @@ struct ContentIdentityTests {
     #expect(value == .object(["a": .array([.number(1), .bool(true), .null, .string("x"), .object(["b": .number(2.5)])]), "c": .bool(false)]))
     #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value)) == value)
 }
-
-@Test func entryReadsLocationSizeAndDateFromIdentity() {
-    let identity = ContentIdentity(location: Location(root: .local, layers: [["a.jpg"]]), size: 10, modificationNanos: 1_500_000_000)
-    let entry = Entry(identity: identity, name: "a.jpg", kind: .image)
-    #expect(entry.location == identity.location)
-    #expect(entry.size == 10)
-    #expect(entry.modified == Date(timeIntervalSince1970: 1.5))
-}

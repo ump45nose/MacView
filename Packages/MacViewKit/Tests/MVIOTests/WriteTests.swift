@@ -232,7 +232,22 @@ func readsDuringFileMutationDoNotLeaveCachedDescriptors(rename: Bool, parent: Bo
     #expect(scheduler.queuedCount == 0)
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["MVIO_CROSS_MOUNT_TEST"] == "1"))
+private func mountedCrossVolumeTestDirectoriesAvailable() -> Bool {
+    let base = URL(fileURLWithPath: NSHomeDirectory()).appending(path: "MacViewBench")
+    let dirA = base.appending(path: "fileops-a").path
+    let dirB = base.appending(path: "fileops-b").path
+    let fm = FileManager.default
+    var isDirA: ObjCBool = false, isDirB: ObjCBool = false
+    guard fm.fileExists(atPath: dirA, isDirectory: &isDirA), isDirA.boolValue, fm.isWritableFile(atPath: dirA),
+          fm.fileExists(atPath: dirB, isDirectory: &isDirB), isDirB.boolValue, fm.isWritableFile(atPath: dirB) else {
+        return false
+    }
+    let table = VolumeTable()
+    guard let volA = table.volume(containing: dirA), let volB = table.volume(containing: dirB) else { return false }
+    return !volA.isLocal && !volB.isLocal && volA.root != volB.root
+}
+
+@Test(.enabled(if: mountedCrossVolumeTestDirectoriesAvailable(), "未挂载两个不同的可写网络测试目录"))
 func exclusiveRenameAcrossMountedNetworkVolumes() async throws {
     let base = URL(fileURLWithPath: NSHomeDirectory()).appending(path: "MacViewBench")
     let name = ".mvio-cross-volume-\(UUID().uuidString)"

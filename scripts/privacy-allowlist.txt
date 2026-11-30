@@ -4,7 +4,6 @@
 ocr-failed	Fixtures/image/orientation/1.jpg	4e4a05c3c145e08cc7395611b7c12334c924f449	经人工核对的无文字合成夹具
 ocr-failed	Fixtures/image/size/1x1.png	77f0a1fcbcbb4e97bcbed1ef3f5fe8a920ab406a	经人工核对的无文字合成夹具
 ocr-failed	Fixtures/image/size/64x64.png	9ed174d3e62f6770a8ace4703f5eb58735bdb4ea	经人工核对的无文字合成夹具
-ocr-failed	Fixtures/tree/hidden/._001.jpg	367160dcdf5e42eb798d405343863cf4d02e7036	经人工核对的 AppleDouble 非图片夹具
 ocr-failed	App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-128x128@1x.png	5313f9c91b34470d5962181b88049ab6e10b50de	经人工核对的无文字应用图标
 ocr-failed	App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-128x128@2x.png	b4a179a3040cea1e55208bca332b7e69ff151ce8	经人工核对的无文字应用图标
 ocr-failed	App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-16x16@1x.png	3b9a990bf957364097353a36d0df2ad8eb8b73fa	经人工核对的无文字应用图标

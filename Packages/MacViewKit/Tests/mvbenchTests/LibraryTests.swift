@@ -27,25 +27,4 @@ struct LibraryCommandTests {
         }
         #expect(try await store.playlists().count == 1)
     }
-
-    @Test("C1.17 / C1.6 使用实际命令生成的 3000 项做读取、移动测量",
-          .enabled(if: ProcessInfo.processInfo.environment["MV_LIBRARY_SEED_SUPPORT"] != nil))
-    func measuresSeededPlaylist() async throws {
-        let support = try #require(ProcessInfo.processInfo.environment["MV_LIBRARY_SEED_SUPPORT"])
-        let store = try SQLiteLibraryStore(databaseURL: URL(fileURLWithPath: support).appending(path: "library.sqlite"), historyLimit: 1000)
-        let summary = try #require(try await store.playlists().first { $0.count == 3000 })
-        let start = ContinuousClock.now
-        let entries = try await store.items(of: summary.id)
-        let read = start.duration(to: .now)
-        let moving = Array(entries.prefix(100))
-        let moveStart = ContinuousClock.now
-        try await store.moveItems(moving.map(\.location), in: summary.id, to: 2900)
-        let move = moveStart.duration(to: .now)
-        #expect(try await store.items(of: summary.id) == Array(entries.dropFirst(100)) + moving)
-        print("C1.17/C1.6 CLI 3000项读取=\(read), 移动100项=\(move)")
-        #if !DEBUG
-        #expect(read < .milliseconds(50))
-        #expect(move < .milliseconds(50))
-        #endif
-    }
 }

@@ -24,7 +24,6 @@ enum FixtureCatalog {
         specs += try zips()
         specs += try tars()
         specs += try gzips()
-        specs += try trees()
         specs += videos()
         specs.append(largeDirectory())
         return specs
@@ -269,42 +268,6 @@ enum FixtureCatalog {
 
     // MARK: - 目录树
 
-    private static func trees() throws -> [FixtureSpec] {
-        func pages(_ tree: String, _ paths: [String]) throws -> [(String, Data)] {
-            try paths.map { ($0, try page("\(tree) · \(($0 as NSString).lastPathComponent)")) }
-        }
-        let deep = ["第1层/001.jpg", "第1层/第2层/第3层/第4层/002.jpg", "第1层/第2层/第3层/第4层/第5层/第6层/第7层/第8层/003.jpg"]
-        return [
-            tree("deep", "8 层嵌套的目录，第 1、4、8 层各有一张图", try pages("deep", deep)),
-            tree(
-                "pass-through", "单层穿透：“一层”只含子目录和 .DS_Store、没有媒体，应一路进入“一层/二层/书”；“不穿透”有图，留在原地",
-                try pages("pass-through", ["一层/二层/书/001.jpg", "一层/二层/书/002.jpg", "不穿透/封面.jpg", "不穿透/子目录/001.jpg"]) + [("一层/.DS_Store", dsStore)]
-            ),
-            tree(
-                "hidden", "隐藏文件与系统文件：._*（AppleDouble）、.DS_Store、Thumbs.db、.url 快捷方式，都不是页面",
-                try pages("hidden", ["001.jpg", "002.jpg"]) + [("._001.jpg", appleDouble), (".DS_Store", dsStore), ("Thumbs.db", thumbsDatabase), ("说明.url", internetShortcut)]
-            ),
-        ]
-    }
-
-    private static func tree(_ name: String, _ purpose: String, _ files: [(String, Data)]) -> FixtureSpec {
-        var entries = Set<String>()
-        for (path, _) in files {
-            let components = path.split(separator: "/")
-            for depth in 1..<components.count {
-                entries.insert(components[..<depth].joined(separator: "/") + "/")
-            }
-            entries.insert(path)
-        }
-        return FixtureSpec(fixture: Fixture(path: "tree/\(name)", purpose: purpose, directory: DirectoryFacts(entries: entries.sorted()))) { root in
-            for (path, data) in files {
-                let url = root.appending(path: path)
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url)
-            }
-        }
-    }
-
     private static func largeDirectory() -> FixtureSpec {
         let count = 10_000
         return FixtureSpec(fixture: Fixture(
@@ -355,10 +318,6 @@ enum FixtureCatalog {
         [0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00] + Array("Mac OS X        ".utf8)
             + [0x00, 0x01, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x20] + Array(repeating: 0, count: 32)
     )
-    private static let dsStore = Data([0x00, 0x00, 0x00, 0x01] + Array("Bud1".utf8) + Array(repeating: 0, count: 24))
-    /// Windows 的缩略图缓存，OLE 复合文档。
-    private static let thumbsDatabase = Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] + Array(repeating: 0, count: 504))
-    private static let internetShortcut = Data("[InternetShortcut]\r\nURL=https://example.com/\r\n".utf8)
 }
 
 enum FixtureGenerator {

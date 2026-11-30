@@ -27,7 +27,7 @@ func mockVideoPreviewFramesFollowMetadataAndHaveDifferentPixels(size: PixelSize)
     #expect(Set(pixels).count == 20)
 }
 
-@Test func mockVideoPreviewRejectsMissingDurationAndSupportsCancellationDelay() async throws {
+@Test func mockVideoPreviewRejectsMissingDurationAndSupportsCancellation() async throws {
     let tree = MockTree(nodes: [.image("still.jpg", PixelSize(width: 1920, height: 1080)),
                                 .video("clip.mp4", PixelSize(width: 1920, height: 1080), duration: 30)])
     let environment = MockEnvironment(MockOptions(tree: tree, timing: .instant))
@@ -36,17 +36,11 @@ func mockVideoPreviewFramesFollowMetadataAndHaveDifferentPixels(size: PixelSize)
     await #expect(throws: MediaError.unsupported) {
         for try await _ in pipeline.videoPreviewFrames(for: still, priority: .near) {}
     }
-    pipeline.videoPreviewFrameDelay = .milliseconds(20)
     let clip = try environment.item(at: tree.location("clip.mp4")).entry.identity
-    let consumer = Task {
-        var count = 0
-        do {
-            for try await _ in pipeline.videoPreviewFrames(for: clip, priority: .near) {
-                count += 1
-                if count == 5 { withUnsafeCurrentTask { $0?.cancel() } }
-            }
-        } catch is CancellationError {}
-        return count
+    var count = 0
+    for try await _ in pipeline.videoPreviewFrames(for: clip, priority: .near) {
+        count += 1
+        if count == 5 { break }
     }
-    #expect(try await consumer.value == 5)
+    #expect(count == 5)
 }

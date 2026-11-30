@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import MVFoundation
@@ -77,16 +78,28 @@ struct SetMetadataTests {
         #expect(!namesAfterFail.contains { $0.contains(".mvtmp-") || $0.hasPrefix(".nfs.") })
     }
 
-    @Test("C1.10 NFS 测试目录约 20 MB JPEG 先缓存描述符再写评分，无临时文件与 .nfs.*")
-    func nfsLargeJPEGWriteWithoutSillyRename() async throws {
-        let nfsBase = ProcessInfo.processInfo.environment["MV_TEST_NFS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    private static var nfsBaseURL: URL {
+        ProcessInfo.processInfo.environment["MV_TEST_NFS_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("MacViewBench/fileops-a", isDirectory: true)
+    }
+
+    private static var isNFSBaseAvailable: Bool {
+        let path = nfsBaseURL.path
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: nfsBase.path, isDirectory: &isDir),
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir),
               isDir.boolValue,
-              FileManager.default.isWritableFile(atPath: nfsBase.path) else {
-            return
+              FileManager.default.isWritableFile(atPath: path) else {
+            return false
         }
+        var info = statfs()
+        guard statfs(path, &info) == 0 else { return false }
+        return (info.f_flags & UInt32(MNT_LOCAL)) == 0
+    }
+
+    @Test("C1.10 NFS 测试目录约 20 MB JPEG 先缓存描述符再写评分，无临时文件与 .nfs.*",
+          .enabled(if: Self.isNFSBaseAvailable, "未挂载可写 NFS 测试目录"))
+    func nfsLargeJPEGWriteWithoutSillyRename() async throws {
+        let nfsBase = Self.nfsBaseURL
 
         let workDir = nfsBase.appendingPathComponent(".mv-w13-test-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)

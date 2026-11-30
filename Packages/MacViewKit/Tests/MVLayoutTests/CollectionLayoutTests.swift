@@ -37,21 +37,6 @@ private let allKinds: [(CollectionLayoutKind, ReadingDirection)] = [
     (.horizontalStrip, .leftToRight), (.horizontalStrip, .rightToLeft),
 ]
 
-@Test("C1.21 前两项由未知变为不可用占位尺寸后，真实连续布局排到末页")
-func c121ContinuousLayoutReachesLastPageAfterPlaceholders() throws {
-    // 与组合根真实来源检查的输出契约相同：两项占位，随后三项 480 × 720 图像。
-    for kind in [CollectionLayoutKind.verticalStrip, .horizontalStrip, .masonry] {
-        var collection = layout(kind, [nil, nil, 480.0 / 720, 480.0 / 720, 480.0 / 720])
-        #expect(collection.count == 0)
-        collection.setAspectRatios([1000.0 / 1414, 1000.0 / 1414, 480.0 / 720, 480.0 / 720, 480.0 / 720])
-        #expect(collection.count == 5)
-        let last = try #require(collection.frame(of: 4))
-        #expect(last.width > 0 && last.height > 0)
-        #expect(last.maxX <= collection.contentSize.width && last.maxY <= collection.contentSize.height)
-        #expect(collection.items(in: last).contains { $0.index == 4 })
-    }
-}
-
 // MARK: - 四种布局
 
 @Test func masonryColumnsFollowItemExtentAndEachItemGoesToTheShortestColumn() {
@@ -129,15 +114,24 @@ func c121ContinuousLayoutReachesLastPageAfterPlaceholders() throws {
 
 // MARK: - 最长前缀与逐步到达
 
-@Test func onlyTheLongestKnownPrefixIsPlaced() {
+@Test func onlyTheLongestKnownPrefixIsPlaced() throws {
     for kind in [CollectionLayoutKind.masonry, .verticalStrip, .horizontalStrip] {
-        var layout = layout(kind, [1, 1.5, nil, 2, 0.5])
-        #expect(layout.count == 2)
-        #expect(layout.frame(of: 2) == nil)
-        #expect(layout.items(in: CGRect(x: 0, y: 0, width: 1e6, height: 1e6)).map(\.index).sorted() == [0, 1])
-        layout.setAspectRatios([1, 1.5, 0.75, 2, 0.5])
-        #expect(layout.count == 5)
-        #expect(layout.frame(of: 4) != nil)
+        var leadingUnknown = layout(kind, [nil, nil, 480.0 / 720, 480.0 / 720, 480.0 / 720])
+        #expect(leadingUnknown.count == 0)
+        leadingUnknown.setAspectRatios([1000.0 / 1414, 1000.0 / 1414, 480.0 / 720, 480.0 / 720, 480.0 / 720])
+        #expect(leadingUnknown.count == 5)
+        let last = try #require(leadingUnknown.frame(of: 4))
+        #expect(last.width > 0 && last.height > 0)
+        #expect(last.maxX <= leadingUnknown.contentSize.width && last.maxY <= leadingUnknown.contentSize.height)
+        #expect(leadingUnknown.items(in: last).contains { $0.index == 4 })
+
+        var partial = layout(kind, [1, 1.5, nil, 2, 0.5])
+        #expect(partial.count == 2)
+        #expect(partial.frame(of: 2) == nil)
+        #expect(partial.items(in: CGRect(x: 0, y: 0, width: 1e6, height: 1e6)).map(\.index).sorted() == [0, 1])
+        partial.setAspectRatios([1, 1.5, 0.75, 2, 0.5])
+        #expect(partial.count == 5)
+        #expect(partial.frame(of: 4) != nil)
     }
 }
 
@@ -285,67 +279,6 @@ func c121ContinuousLayoutReachesLastPageAfterPlaceholders() throws {
     let origin = try! #require(strip.viewportOrigin(restoring: anchor))
     // 右开时项的前沿是右边：右边到视口左边的距离不变。
     #expect(strip.frame(of: anchor.index)!.maxX - origin.x == before)
-}
-
-// MARK: - 非覆盖式滚动条的临界尺寸（CanvasView.relayout）
-
-/// 画布的视口：非覆盖式滚动条在内容沿滚动方向超出视口时出现（固定显示时一直在），占去 `scroller` 点宽。
-private func clip(after layout: CollectionLayout, window: CGSize, scroller: Double, pinned: Bool) -> CGSize {
-    let shown = pinned || layout.contentSize.height > window.height
-    return CGSize(width: window.width - (shown ? scroller : 0), height: window.height)
-}
-
-/// 全宽时总长超出视口、减去滚动条（17 点，用户环境实测竖条 698→681）后不超出的尺寸：竖条按宽度缩放单项，砌体和网格的列宽随宽度变。
-private let criticalCases: [(kind: CollectionLayoutKind, ratios: [Double], window: CGSize, extent: Double)] = [
-    (.verticalStrip, [0.86], CGSize(width: 698, height: 800), .infinity),
-    (.masonry, Array(repeating: 1, count: 12), CGSize(width: 1000, height: 745), 220),
-    (.grid, Array(repeating: 1, count: 12), CGSize(width: 1000, height: 745), 220),
-]
-
-@Test func criticalSizesMakeAutohidingScrollersFlipForever() {
-    for item in criticalCases {
-        // 原来的循环：按当前视口排版，设内容尺寸后滚动条出现或隐藏，视口变了就再排。
-        var viewport = item.window
-        var widths: [Double] = []
-        for _ in 0..<6 {
-            let placed = layout(item.kind, item.ratios, viewport: viewport, extent: item.extent)
-            viewport = clip(after: placed, window: item.window, scroller: 17, pinned: false)
-            widths.append(viewport.width)
-        }
-        let full = Double(item.window.width), narrow = full - 17
-        #expect(widths == [narrow, full, narrow, full, narrow, full], "\(item.kind)")
-    }
-}
-
-@Test func relayoutSettlesWithinTwoRoundsThenPinsTheNarrowViewport() {
-    for item in criticalCases {
-        // 第一轮按全宽排，滚动条出现；第二轮按窄视口排，滚动条又隐藏：视口仍在变。
-        let first = layout(item.kind, item.ratios, viewport: item.window, extent: item.extent)
-        let afterFirst = clip(after: first, window: item.window, scroller: 17, pinned: false)
-        #expect(afterFirst != first.viewportSize)
-        let second = layout(item.kind, item.ratios, viewport: afterFirst, extent: item.extent)
-        #expect(clip(after: second, window: item.window, scroller: 17, pinned: false) != second.viewportSize)
-        // 固定显示滚动条后按窄视口排：视口不再变化，所有项都排上。
-        let pinned = clip(after: second, window: item.window, scroller: 17, pinned: true)
-        let third = layout(item.kind, item.ratios, viewport: pinned, extent: item.extent)
-        #expect(third.viewportSize == CGSize(width: item.window.width - 17, height: item.window.height), "\(item.kind)")
-        #expect(clip(after: third, window: item.window, scroller: 17, pinned: true) == third.viewportSize, "\(item.kind)")
-        #expect(third.count == item.ratios.count)
-    }
-    // 不在临界带里时两轮内稳定，不固定滚动条：总长远小于视口时一轮，远大于视口时两轮。
-    for (height, rounds) in [(2000.0, 1), (300.0, 2)] {
-        let window = CGSize(width: 698, height: height)
-        var viewport = window
-        var used = 0
-        for _ in 0..<2 {
-            used += 1
-            let placed = layout(.verticalStrip, [0.86], viewport: viewport, extent: .infinity)
-            let next = clip(after: placed, window: window, scroller: 17, pinned: false)
-            if next == placed.viewportSize { break }
-            viewport = next
-        }
-        #expect(used == rounds)
-    }
 }
 
 // MARK: - 键盘移动

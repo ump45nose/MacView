@@ -45,6 +45,7 @@ import Testing
     #expect(resolver.feed(x, scope: .textInput, at: start) == .command(text, nil))
     #expect(resolver.feed(a, scope: .viewer, at: start) == .pending([a]))
     #expect(resolver.feed(b, scope: .textInput, at: start + .milliseconds(100)) == .unmatched)
+    #expect(resolver.feed(KeyChord("a", modifiers: .shift), scope: .viewer, at: start) == .unmatched)
 }
 
 @Test func conflictsIncludeEqualSequencesAndPrefixesOnlyInTheSameScope() {

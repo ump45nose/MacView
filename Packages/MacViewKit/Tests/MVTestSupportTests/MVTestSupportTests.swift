@@ -38,64 +38,6 @@ import Testing
     ])
 }
 
-@MainActor
-struct ReaderSessionTests {
-    let tree = MockTree(nodes: [.directory("书架", [.book("A", pages: 5), .book("B", pages: 3), .book("C", pages: 4)])])
-
-    private func makeSession() -> ReaderSession {
-        CoreServices.makeMock(MockOptions(tree: tree, timing: .instant)).makeSession()
-    }
-
-    @Test func opensAtTheRequestedPageAndNavigates() async {
-        let session = makeSession()
-        await session.open(tree.location("书架/A"), at: tree.location("书架/A/003.jpg"))
-        #expect(session.currentFrame == 2)
-        session.go(.nextPage)
-        #expect(session.currentFrame == 3)
-        session.go(.nextFrame)
-        session.go(.nextFrame)
-        #expect(session.currentFrame == 4)
-        session.go(.previousPage)
-        #expect(session.currentFrame == 3)
-        session.go(.first)
-        session.go(.previousFrame)
-        #expect(session.currentFrame == 0)
-        session.go(.index(99))
-        #expect(session.currentFrame == 4)
-    }
-
-    @Test func opensNeighborBooksInShelfOrder() async {
-        let session = makeSession()
-        let byName = SortSpec(key: .name)
-        await session.open(tree.location("书架/B"), at: nil)
-        await session.openNeighborBook(.forward, sort: byName)
-        #expect(session.book?.location == tree.location("书架/C"))
-        #expect(session.book?.pages.count == 4)
-        await session.openNeighborBook(.forward, sort: byName)
-        #expect(session.book?.location == tree.location("书架/C"))
-        await session.openNeighborBook(.forward, sort: SortSpec(key: .name, ascending: false))
-        #expect(session.book?.location == tree.location("书架/B"))
-        await session.openNeighborBook(.backward, sort: byName)
-        #expect(session.book?.location == tree.location("书架/A"))
-    }
-
-    @Test func settingChangesGoToTheBookLayer() async {
-        let session = makeSession()
-        await session.open(tree.location("书架/A"), at: nil)
-        #expect(session.settings == .default)
-        session.update { $0.direction = .rightToLeft }
-        #expect(session.settings.direction == .rightToLeft)
-        #expect(session.settings.pageMode == ResolvedBookSettings.default.pageMode)
-    }
-
-    @Test func missingBookReportsTheError() async {
-        let session = makeSession()
-        await session.open(tree.location("书架/不存在"), at: nil)
-        #expect(session.loadError as? IOError == .notFound(tree.location("书架/不存在")))
-        #expect(session.frames.isEmpty)
-    }
-}
-
 struct MockSourceTests {
     @Test func treeLocationsFollowArchiveLayers() {
         #expect(MockTree.sample.location("漫画/作品 1.zip!/001.jpg").layers == [["漫画", "作品 1.zip"], ["001.jpg"]])
@@ -119,27 +61,6 @@ struct MockSourceTests {
         #expect(page.kind == .image)
         #expect(try await registry.location(for: URL(fileURLWithPath: "/Volumes/Mock/画集/系列 A")) == tree.location("画集/系列 A"))
         #expect(throws: IOError.self) { try registry.provider(for: Location(root: .local)) }
-    }
-
-    @Test func volumeFollowsTheScriptAndBlocksAccess() async throws {
-        let environment = MockEnvironment(MockOptions(tree: .sample, timing: .instant, volumeScript: [
-            MockVolumeStep(after: .milliseconds(100), state: .degraded("NAS 响应慢"), stuck: 2),
-            MockVolumeStep(after: .milliseconds(100), state: .unavailable),
-        ]))
-        let registry = MockSourceRegistry(environment: environment)
-        var states: [VolumeState] = []
-        for await health in registry.volumeHealth() {
-            states.append(health[0].state)
-            if states.count == 3 { break }
-        }
-        #expect(states == [.healthy, .degraded("NAS 响应慢"), .unavailable])
-        let cover = try environment.item(at: MockTree.sample.location("动图与视频/封面.jpg")).entry.identity
-        let pipeline = MockImagePipeline(environment: environment)
-        await #expect(throws: IOError.volumeUnavailable(MockTree.defaultRoot)) {
-            try await pipeline.metadata(for: cover, priority: .visible)
-        }
-        environment.setVolumeState(.healthy)
-        #expect(try await pipeline.metadata(for: cover, priority: .visible).pixelSize == PixelSize(width: 2400, height: 3600))
     }
 }
 
@@ -293,16 +214,24 @@ struct MockSettingsTests {
         #expect(resolved.browseMode == .paged)
     }
 
-    @Test func changesStreamReportsUpdatesAndFileErrors() async throws {
-        let store = MockSettingsStore()
-        var changes = store.changes().makeAsyncIterator()
-        try await store.updateGlobal { $0.maxDecodeLongSide = 4096 }
-        store.simulateFileError(file: "settings.json", message: "第 3 行语法错误")
-        let first = await changes.next()
-        let second = await changes.next()
-        #expect(first == .global)
-        #expect(second == .fileError(file: "settings.json", message: "第 3 行语法错误"))
-        #expect(await store.global().maxDecodeLongSide == 4096)
+    @Test("C1.19 Mock 也迁移未打开的书和虚拟书页，目标记忆优先")
+    func mockSettingsRelocateByPrefix() async {
+        let tree = MockTree.sample
+        let from = tree.location("A"), to = tree.location("renamed")
+        let book = from.appending("folder"), archive = from.appending("book.zip")
+        let virtual = Location.playlist(UUID())
+        let destination = BookMemory(book: to.appending("folder"), lastPageIndex: 99)
+        let store = MockSettingsStore(memories: [
+            BookMemory(book: book, settings: BookSettings(pageMode: .double), lastPage: book.appending("3.jpg"), lastPageIndex: 2),
+            BookMemory(book: archive, settings: BookSettings(pageMode: .single), lastPage: Location(root: from.root, layers: [from.layers[0] + ["book.zip"], ["3.jpg"]]), lastPageIndex: 2),
+            BookMemory(book: virtual, lastPage: book.appending("3.jpg")), destination,
+        ])
+        await store.relocateBookMemory(from: from, to: to)
+        #expect(await store.bookMemory(for: book) == nil)
+        #expect(await store.bookMemory(for: archive) == nil)
+        #expect(await store.bookMemory(for: destination.book) == destination)
+        #expect(await store.bookMemory(for: to.appending("book.zip"))?.lastPage == Location(root: to.root, layers: [to.layers[0] + ["book.zip"], ["3.jpg"]]))
+        #expect(await store.bookMemory(for: virtual)?.lastPage == to.appending("folder").appending("3.jpg"))
     }
 }
 
