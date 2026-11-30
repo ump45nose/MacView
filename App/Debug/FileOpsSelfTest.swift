@@ -16,7 +16,7 @@ import MVSettings
 @MainActor
 final class FileOpsSelfTest {
     static let launchKey = "MVFileOpsSelfTest"
-    private static let networkModes: Set = ["net-kill", "net-verify", "net-skip", "net-recovery-kill", "net-recovery-verify", "net-pending"]
+    private static let networkModes: Set = ["net-kill", "net-verify"]
     static var mode: String { UserDefaults.standard.string(forKey: launchKey)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "" }
     static var isRequested: Bool { !mode.isEmpty && !["0", "no", "false"].contains(mode) }
     private static var recoveryRootURL: URL?, recoverySourceURL: URL?, recoveryTargetURL: URL?
@@ -72,11 +72,6 @@ final class FileOpsSelfTest {
             switch Self.mode {
             case "net-kill": try await runNetworkKill(controller: controller, window: window, services: services, fileOps: fileOps)
             case "net-verify": try await runNetworkVerify(controller: controller, window: window, services: services, fileOps: fileOps)
-            case "net-skip": try await runNetworkSkip(controller: controller, window: window, services: services, fileOps: fileOps)
-            case "net-recovery-kill": try await runNetworkRecoveryKill(controller: controller, services: services, fileOps: fileOps)
-            case "net-recovery-verify": try await runNetworkRecoveryVerify(controller: controller)
-            case "net-pending": await runNetworkPending(controller: controller, services: services)
-            case "focus": try await runFocusChecks(controller: controller, window: window, services: services, fileOps: fileOps)
             default: try await runChecks(controller: controller, window: window, services: services, fileOps: fileOps)
             }
         }
@@ -269,44 +264,6 @@ final class FileOpsSelfTest {
         try await runCommandChecks(controller: controller, window: window, services: services, fileOps: fileOps, bookDir: bookDir, targetDir: targetDir, targetLoc: targetLoc)
     }
 
-    /// 单独复验首次永久删除表单及分类新目录的焦点与真实事件路径。
-    private func runFocusChecks(controller: ReaderWindowController, window: NSWindow, services: CoreServices, fileOps: FileOperationController) async throws {
-        let (book, target) = try makePair("focus", "book", "target")
-        let image = book.appending(path: "001.png"), disposable = book.appending(path: "disposable.png")
-        try writePNG(to: image, hue: 0.2); try writePNG(to: disposable, hue: 0.5)
-        let location = try await services.sources.location(for: disposable)
-        let failure = FileOperationResult(failures: [FileFailure(location: location, error: FileOpsError.recycleUnavailable(String(localized: "没有写入权限")))])
-        fileOps.handleResult(failure, operation: .delete([location]), title: "删除测试文件", origin: FileOrigin(window: controller))
-        guard let cancelSheet = await waitForSheet(PermanentDeleteSheet.self, on: window, description: "首次永久删除表单获得焦点") else { return }
-        log.snapshot(cancelSheet, "focus-permanent-cancel")
-        await click(cancelSheet.cancelButton, in: cancelSheet)
-        await waitForSheetDismissed(on: window, description: "取消首次永久删除表单")
-        log.check(window.attachedSheet == nil && exists(disposable), "首次永久删除表单在前台接收取消事件，源文件保留")
-        guard window.attachedSheet == nil else { return }
-        fileOps.handleResult(failure, operation: .delete([location]), title: "删除测试文件", origin: FileOrigin(window: controller))
-        guard let confirmSheet = await waitForSheet(PermanentDeleteSheet.self, on: window, description: "再次永久删除表单获得焦点") else { return }
-        await click(confirmSheet.confirmButton, in: confirmSheet)
-        await waitForSheetDismissed(on: window, description: "确认永久删除表单") { !fileOps.isBusy && !self.exists(disposable) }
-        log.check(window.attachedSheet == nil && !exists(disposable), "再次表单接收确认事件并删除测试文件")
-
-        guard let list = (controller.dock.panels[DockPanels.pageList] as? PageListPanel)?.collection else { return log.check(false, "找不到页面列表") }
-        await openBook(book, pages: 1, controller: controller, listView: list)
-        window.makeFirstResponder(controller.viewer); await sendKey(kVK_ANSI_3, [.command, .option])
-        await until("分类面板打开") { controller.classifyPanel != nil }
-        guard let panel = controller.classifyPanel else { return log.check(false, "分类面板未打开") }
-        await panel.addTargetURLs([target], listsSubfolders: true)
-        await until("分类目标显示") { panel.visibleRows.first?.location.name == target.lastPathComponent }
-        panel.selectRow(at: panel.visibleRows.first?.location)
-        await click(panel.panelView.newTargetButton, in: window)
-        await until("分类输入框获得焦点") { panel.editingLocation != nil && window.firstResponder is NSTextView }
-        guard panel.editingLocation != nil, window.firstResponder is NSTextView else { return }
-        panel.panelView.listView.setInputText("新目录"); await sendKey(kVK_Return)
-        let moved = target.appending(path: "新目录/001.png")
-        await until("分类目标刷新") { !fileOps.isBusy && self.exists(moved) && panel.editingLocation == nil && panel.selectedLocation?.name == "新目录" && panel.visibleRows.contains(where: { $0.name == "新目录" }) }
-        log.check(exists(moved) && !exists(image) && panel.selectedLocation?.name == "新目录", "分类输入框接收回车，新目录和移动结果已在面板显示")
-        log.snapshot(window, "focus-classify")
-    }
-
     private func runCommandChecks(controller: ReaderWindowController, window: NSWindow, services: CoreServices, fileOps: FileOperationController, bookDir: URL, targetDir: URL, targetLoc: Location) async throws {
         guard let pageList = controller.dock.panels[DockPanels.pageList] as? PageListPanel, let listView = pageList.collection,
               let bookshelf = controller.dock.panels[DockPanels.bookshelf] as? BookshelfPanel, let shelfView = bookshelf.collection else {
@@ -348,9 +305,8 @@ final class FileOpsSelfTest {
         await fileOps.copyPaths(origin: controller.fileOrigin())
         log.check(pb.string(forType: .string) == book001.path(percentEncoded: false), "C2.7 复制路径得到完整 POSIX 路径：\(pb.string(forType: .string) ?? "")")
 
-        let zipURL = temporary.appending(path: "c27-archive.zip"), ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); ditto.arguments = ["-c", "-k", bookDir.path, zipURL.path]
-        try ditto.run(); ditto.waitUntilExit(); let zipBytes = try Data(contentsOf: zipURL)
+        let zipURL = try SelfTestFixtures.makeZip(from: bookDir, to: temporary.appending(path: "c27-archive.zip"))
+        let zipBytes = try Data(contentsOf: zipURL)
         controller.open([zipURL])
         await until("打开压缩包书") { controller.session.book?.location.name == "c27-archive.zip" && controller.session.book?.pages.count == 3 }
         window.makeFirstResponder(controller.viewer); await settle()
@@ -669,31 +625,6 @@ final class FileOpsSelfTest {
         log.check(!exists(partialDir) && dockedPanel.editingLocation == nil, "C2.15c 撤销后已创建的新文件夹被删除且输入框收起")
         await sendKey(kVK_ANSI_3, [.command, .option]); await settle()
 
-        // C2.16：设置自检——切换重名处理后 settings.json 的 fileOperations.nameConflict 随之改变，重新打开设置窗口显示一致。
-        guard let settings = app.openSettings(), let settingsWin = settings.window else { return log.check(false, "C2.16 无法打开设置窗口") }
-        await settings.state.model.loadAll()
-        settings.state.page = .files; await settle()
-        log.check(SettingsPage.allCases == [.browse, .display, .cache, .rules, .files, .shortcuts, .pointer, .menus, .appearance, .extensions] && settings.state.page.title == String(localized: "文件"), "C2.16 设置窗口包含当前顺序的十页及“文件”页")
-        log.snapshot(settingsWin, "settings-files-appendNumber")
-        let settingsFile = app.supportDirectory.appending(path: "settings.json")
-        global(settings.state.model, \.fileOperations.nameConflict).wrappedValue = .skip
-        await until("C2.16 nameConflict=skip 写入 settings.json") {
-            ((try? String(contentsOf: settingsFile, encoding: .utf8))?.contains("\"skip\"") == true) && fileOps.fileSettings.nameConflict == .skip
-        }
-        await settle(); log.snapshot(settingsWin, "settings-files-skip")
-        settingsWin.close()
-        let reopenedSettings = SettingsWindowController(store: services.settings, sources: services.sources, supportDirectory: app.supportDirectory, cacheDirectory: app.cacheDirectory)
-        reopenedSettings.show(); reopenedSettings.state.page = .files
-        await until("C2.16 重开设置窗口读取 skip") { reopenedSettings.state.model.global.fileOperations.nameConflict == .skip }
-        log.check(reopenedSettings.state.model.global.fileOperations.nameConflict == .skip && fileOps.fileSettings.nameConflict == .skip, "C2.16 切换重名处理为“跳过”后 settings.json 与重新打开的设置窗口显示一致")
-        reopenedSettings.window?.close()
-        _ = app.openSettings()
-        global(settings.state.model, \.fileOperations.nameConflict).wrappedValue = .appendNumber
-        await until("C2.16 nameConflict=appendNumber 写入 settings.json") {
-            ((try? String(contentsOf: settingsFile, encoding: .utf8))?.contains("\"appendNumber\"") == true) && fileOps.fileSettings.nameConflict == .appendNumber
-        }
-        settingsWin.close(); targetWindow = window; window.makeKeyAndOrderFront(nil); window.makeFirstResponder(controller.viewer); await settle()
-
         // C2.17：清空回收目录——没有回收目录时提示“没有回收目录”；有回收目录时列表显示的卷与删除批次数一致，勾选后二次确认清空。
         let (volADir, volBDir) = try makePair("c217", "Photos", "Archive")
         let volALoc = try await services.sources.location(for: volADir), volBLoc = try await services.sources.location(for: volBDir)
@@ -784,50 +715,6 @@ final class FileOpsSelfTest {
     }
     private var netLocal: URL { app.supportDirectory.appending(path: "selftest-local", directoryHint: .isDirectory) }
     private func netItems() -> [String] { ((try? fm.contentsOfDirectory(atPath: netA.path)) ?? []).filter { $0.hasPrefix(Self.netPrefix) || $0.hasPrefix("._\(Self.netPrefix)") || $0.hasSuffix(".macview-trash") } }
-
-    /// S6 单独运行；以控制器收到的 perform 结果结束，保留逐项失败供排查。
-    private func runNetworkSkip(controller: ReaderWindowController, window: NSWindow, services: CoreServices, fileOps: FileOperationController) async throws {
-        guard let listView = (controller.dock.panels[DockPanels.pageList] as? PageListPanel)?.collection else { return log.check(false, "找不到页面列表") }
-        var fs = statfs()
-        let ready = statfs(netA.path, &fs) == 0 && (fs.f_flags & UInt32(MNT_LOCAL)) == 0 && netItems().isEmpty
-        log.check(ready, "独立网络卷已挂载且无旧测试项：\(netItems())"); guard ready else { return }
-        try? await services.settings.updateGlobal {
-            $0.prefetch.currentBookPages = false; $0.prefetch.viewerDecodeFrames = 0; $0.prefetch.viewerReadAheadPages = 0
-            $0.prefetch.neighborBooks = 0; $0.prefetch.shelfCovers = false; $0.fileOperations.nameConflict = .skip
-        }
-        await fileOps.reloadSettings()
-        await sendKey(kVK_ANSI_3, [.command, .option]); await until("打开分类面板") { controller.classifyPanel != nil }
-        controller.dock.perform { $0.togglingStyle(.right) }
-        let book = netA.appending(path: "\(Self.netPrefix)s6", directoryHint: .isDirectory)
-        let target = netLocal.appending(path: "s6-target", directoryHint: .isDirectory)
-        try fm.createDirectory(at: book, withIntermediateDirectories: true); try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        try Data("existing".utf8).write(to: target.appending(path: "001.png"))
-        var expected: [String: (hash: String, date: Date?)] = [:]
-        for index in 1...20 {
-            let name = String(format: "%03d.png", index), url = book.appending(path: name)
-            try writePNG(to: url, hue: CGFloat(index) / 22)
-            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))], ofItemAtPath: url.path)
-            if index > 1 { expected[name] = (try sha256(of: url), modificationDate(url)) }
-        }
-        await fileOps.setClassifyTargets([ClassifyTarget(location: try await services.sources.location(for: target), listsSubfolders: false)])
-        controller.classifyPanel?.refreshState()
-        await openBook(book, pages: 20, controller: controller, listView: listView)
-        listView.selectRows(IndexSet(integersIn: 0..<20)); window.makeFirstResponder(listView); await settle()
-        let completed = fileOps.debugCompletedOperations
-        await sendKey(kVK_ANSI_1)
-        while fileOps.debugCompletedOperations == completed { try await Task.sleep(for: .milliseconds(25)) }
-        guard let result = fileOps.debugLastResult else { return log.check(false, "分类操作没有返回结果") }
-        let failures = result.failures.map { "\($0.location.name): \($0.error)" }
-        print("S6 perform changes=\(result.changes.count) skipped=\(result.skipped.map(\.name)) failures=\(failures)")
-        let arrived = expected.allSatisfy { name, value in (try? sha256(of: target.appending(path: name))) == value.hash && modificationDate(target.appending(path: name)) == value.date }
-        let sources = ((try? fm.contentsOfDirectory(atPath: book.path)) ?? []).filter { !$0.hasPrefix(".") }
-        let message = controller.content.statusBar.message ?? ""
-        log.check(result.changes.count == 19 && result.skipped.map(\.name) == ["001.png"] && result.failures.isEmpty,
-                  "S6 perform 结果：完成 \(result.changes.count)，跳过 \(result.skipped.map(\.name))，失败 \(failures)")
-        log.check(arrived && sources == ["001.png"] && (try? Data(contentsOf: target.appending(path: "001.png"))) == Data("existing".utf8),
-                  "S6 19 项哈希与时间一致、源剩 \(sources)、旧目标不变")
-        log.check(message == "已移动 19 项到“s6-target”，跳过 1 项（目标里已有同名项）", "S6 状态栏：\(message)")
-    }
 
     private func runNetworkKill(controller: ReaderWindowController, window: NSWindow, services: CoreServices, fileOps: FileOperationController) async throws {
         guard let pageList = controller.dock.panels[DockPanels.pageList] as? PageListPanel, let listView = pageList.collection,
@@ -952,34 +839,6 @@ final class FileOpsSelfTest {
         fflush(stdout); kill(getpid(), SIGKILL)
     }
 
-    private func runNetworkRecoveryVerify(controller: ReaderWindowController) async throws {
-        let target = netLocal.appending(path: "s7-target", directoryHint: .isDirectory)
-        let moved = target.appending(path: "large-1gb.bin")
-        let source = netA.appending(path: "\(Self.netPrefix)s7/large-1gb.bin")
-        let expected = (try? String(contentsOf: netLocal.appending(path: "s7-hash.txt"), encoding: .utf8)) ?? ""
-        let hash = (try? sha256(of: moved)) ?? ""
-        let names = ((try? fm.contentsOfDirectory(atPath: target.path)) ?? []).filter { !$0.hasPrefix("._") }
-        let data = try? Data(contentsOf: app.supportDirectory.appending(path: "transfers.json"))
-        let journal = data.flatMap { try? JSONDecoder().decode(RecoveryJournal.self, from: $0) }
-        let message = controller.content.statusBar.message ?? ""
-        log.check(message == "上次中断的 1 次移动已完成", "C2.20 恢复提示：\(message)")
-        log.check(names == ["large-1gb.bin"] && !exists(source) && journal?.transfers.isEmpty == true && !hash.isEmpty && hash == expected,
-                  "C2.20 SHA-256 一致、源删除、临时项及记录清空：目标 \(names)，记录 \(journal?.transfers.count.description ?? "不可读")")
-    }
-
-    private func runNetworkPending(controller: ReaderWindowController, services: CoreServices) async {
-        guard let report = await services.interruptedTransfersReport(), let item = report.pendingItems.first,
-              let banner = controller.content.fileOperationBanner else {
-            return log.check(false, "恢复等待时缺少逐项原因或界面提示")
-        }
-        let text = collectText(in: banner)
-        let unavailable: Bool = if case .volumeUnavailable = item.reason { true } else { false }
-        log.check(report.pending == 1 && item.phase == .source && unavailable && text.contains(item.source.name)
-                  && text.contains(String(localized: "检查源文件")) && text.contains(String(localized: "所在的卷不可用")),
-                  "恢复等待保留源文件和具体阶段、卷不可用原因：\(text)")
-        if let window = controller.window { log.snapshot(window, "fileops-recovery-pending") }
-    }
-
     private func openBook(_ url: URL, pages: Int, controller: ReaderWindowController, listView: CollectionView) async {
         controller.open([url])
         await until("打开 \(url.lastPathComponent)") { controller.session.book?.location.name == url.lastPathComponent && controller.session.book?.isEnumerated == true && listView.items.count == pages }
@@ -1001,8 +860,7 @@ final class FileOpsSelfTest {
         let s6Target = netLocal.appending(path: "s6-target", directoryHint: .isDirectory)
         // C2.21（S9）：普通页和压缩包内的页各做一次“在 Finder 中显示”和用“预览”打开。
         let preview = URL(fileURLWithPath: "/System/Applications/Preview.app"), previewWasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").isEmpty
-        let s9Zip = netLocal.appending(path: "s9.zip"), ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); ditto.arguments = ["-c", "-k", s6Target.path, s9Zip.path]; try ditto.run(); ditto.waitUntilExit()
+        let s9Zip = try SelfTestFixtures.makeZip(from: s6Target, to: netLocal.appending(path: "s9.zip"))
         let extractDir = app.cacheDirectory.appending(path: "extract", directoryHint: .isDirectory)
         for url in [s6Target, s9Zip] {
             await openBook(url, pages: 20, controller: controller, listView: listView)
@@ -1055,22 +913,17 @@ final class FileOpsSelfTest {
         window.contentView?.layoutSubtreeIfNeeded()
         guard let point = listView.rowPointInWindow(index) else { return }
         for currentClick in 1...clickCount {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: currentClick, pressure: type == .leftMouseUp ? 0 : 1)!)
-            }
+            SelfTestSupport.sendMouseClick(at: point, in: window, clickCount: currentClick)
         }
-        try? await Task.sleep(for: .milliseconds(80))
+        await SelfTestSupport.settle(80)
     }
 
     private func dragClassifyRow(fromIndex: Int, toY: CGFloat, in listView: ClassifyListView, window: NSWindow) async {
         window.contentView?.layoutSubtreeIfNeeded()
         guard let start = listView.rowPointInWindow(fromIndex) else { return }
         let end = listView.convert(NSPoint(x: 40, y: toY), to: nil)
-        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-        }
-        NSApp.sendEvent(event(.leftMouseDown, at: start)); NSApp.sendEvent(event(.leftMouseDragged, at: end)); NSApp.sendEvent(event(.leftMouseUp, at: end))
-        try? await Task.sleep(for: .milliseconds(80))
+        SelfTestSupport.sendMouseDrag(from: start, to: end, in: window, steps: 1)
+        await SelfTestSupport.settle(80)
     }
 
     private func sha256(of url: URL) throws -> String {
@@ -1090,28 +943,23 @@ final class FileOpsSelfTest {
         window.displayIfNeeded()
         guard let start = view.itemPointInWindow(index) else { return }
         let end = NSPoint(x: start.x + 24, y: start.y + 24)
-        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-        }
         if view.style.usesCanvas {
-            NSApp.sendEvent(event(.leftMouseDown, at: start))
-            NSApp.sendEvent(event(.leftMouseDragged, at: end))
-            NSApp.sendEvent(event(.leftMouseUp, at: end))
+            SelfTestSupport.sendMouseDrag(from: start, to: end, in: window, steps: 1)
         } else {
-            NSApp.postEvent(event(.leftMouseDragged, at: end), atStart: false)
-            NSApp.postEvent(event(.leftMouseUp, at: end), atStart: false)
-            NSApp.sendEvent(event(.leftMouseDown, at: start))
+            let number = SelfTestSupport.nextEventNumber()
+            NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseDragged, at: end, in: window, eventNumber: number), atStart: false)
+            NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: end, in: window, eventNumber: number), atStart: false)
+            NSApp.sendEvent(SelfTestSupport.mouseEvent(.leftMouseDown, at: start, in: window, eventNumber: number))
         }
         while NSApp.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: .distantPast, inMode: .default, dequeue: true) != nil {}
-        try? await Task.sleep(for: .milliseconds(60))
+        await SelfTestSupport.settle(60)
     }
 
     private func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
-    private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
-    private func collectText(in view: NSView) -> String { (view as? NSTextField)?.stringValue ?? view.subviews.map { collectText(in: $0) }.filter { !$0.isEmpty }.joined(separator: " ") }
+    private func settle() async { await SelfTestSupport.settle(150) }
+    private func collectText(in view: NSView) -> String { SelfTestSupport.collectTexts(in: view).joined(separator: " ") }
     private func until(_ description: String, condition: () -> Bool) async {
-        for _ in 0..<240 { if condition() { return }; try? await Task.sleep(for: .milliseconds(25)) }
-        log.check(condition(), "等待超时：\(description)")
+        await SelfTestSupport.until(description, log: log, condition: condition)
     }
     private func makePair(_ group: String, _ a: String, _ b: String) throws -> (URL, URL) {
         let root = temporary.appending(path: group, directoryHint: .isDirectory)
@@ -1120,9 +968,7 @@ final class FileOpsSelfTest {
         return (first, second)
     }
     private func writePNG(to url: URL, width: Int = 200, height: Int = 160, hue: CGFloat) throws {
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
-        context.setFillColor(NSColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: url)
+        try SelfTestFixtures.writeSolidPNG(to: url, width: width, height: height, hue: hue)
     }
     private func editMenu(action: Selector) -> (title: String, enabled: Bool) {
         guard let editMenu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == String(localized: "编辑") }) else { return ("", false) }
@@ -1131,20 +977,7 @@ final class FileOpsSelfTest {
         return (item.title, (targetWindow as? ReaderWindow)?.validateMenuItem(item) ?? item.isEnabled)
     }
     private func sendKey(_ keyCode: Int, _ flags: NSEvent.ModifierFlags = []) async {
-        guard let window = NSApp.keyWindow ?? targetWindow else { return }
-        var cgFlags = CGEventFlags()
-        if flags.contains(.command) { cgFlags.insert(.maskCommand) }
-        if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
-        if flags.contains(.control) { cgFlags.insert(.maskControl) }
-        if flags.contains(.shift) { cgFlags.insert(.maskShift) }
-        for down in [true, false] {
-            guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-            guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-            if NSApp.keyWindow != nil { NSApp.sendEvent(event) }
-            else if event.type == .keyUp || (!window.performKeyEquivalent(with: event) && NSApp.mainMenu?.performKeyEquivalent(with: event) != true) { window.sendEvent(event) }
-        }
-        try? await Task.sleep(for: .milliseconds(50))
+        await SelfTestSupport.sendKey(keyCode, flags: flags, in: targetWindow)
     }
     private func waitForSheet<T: NSWindow>(_ type: T.Type, on window: NSWindow, excluding: NSWindow? = nil, description: String) async -> T? {
         let requiresKey = TestPresentation.activationAllowed

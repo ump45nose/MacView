@@ -86,22 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isEnabled: { [weak self] id in self?.isEnabled(id) ?? false },
             perform: { [weak self] id in self?.runFromMenu(id) }
         )
-        var extra: [NSMenu] = []
-        #if DEBUG
-        extra.append(debugMenu())
-        #endif
-        builder.install(in: NSApp, extra: extra)
+        builder.install(in: NSApp)
         menuBuilder = builder
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: CanvasTestWindowController.launchKey) {
-            CanvasTestWindowController.show(autorun: UserDefaults.standard.bool(forKey: CanvasTestWindowController.autorunKey))
-            logger.info("启动完成，打开画布测试")
-            return
-        }
-        #endif
         Task { await start() }
     }
 
@@ -723,12 +712,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         targetReaderWindow?.validateMenuItem(menuItem) ?? false
     }
-
-    #if DEBUG
-    private func debugMenu() -> NSMenu {
-        let menu = NSMenu(title: String(localized: "调试"))
-        menu.addItem(withTitle: String(localized: "画布测试"), action: #selector(showCanvasTest(_:)), keyEquivalent: "")
-        return menu
-    }
-    #endif
 }

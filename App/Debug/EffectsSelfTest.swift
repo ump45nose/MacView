@@ -311,55 +311,26 @@ final class EffectsSelfTest {
 
     private func sendMouseClick(at point: NSPoint, in window: NSWindow) {
         let now = ProcessInfo.processInfo.systemUptime
-        if let down = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
-        ), let up = NSEvent.mouseEvent(
-            with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.02,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0
-        ) {
-            NSApp.postEvent(up, atStart: false)
-            if NSApp.isActive {
-                NSApp.sendEvent(down)
-            } else {
-                window.sendEvent(down)
-            }
-        }
+        let number = SelfTestSupport.nextEventNumber()
+        let down = SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: number, timestamp: now)
+        let up = SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: number, timestamp: now + 0.02)
+        NSApp.postEvent(up, atStart: false)
+        if NSApp.isActive { NSApp.sendEvent(down) } else { window.sendEvent(down) }
     }
 
     private func sendMouseDrag(from start: NSPoint, to end: NSPoint, in window: NSWindow) {
         let now = ProcessInfo.processInfo.systemUptime
+        let number = SelfTestSupport.nextEventNumber()
         let mid = NSPoint(x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5)
-        guard let down = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: start, modifierFlags: [], timestamp: now,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1
-        ), let drag1 = NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: mid, modifierFlags: [], timestamp: now + 0.01,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1
-        ), let drag2 = NSEvent.mouseEvent(
-            with: .leftMouseDragged, location: end, modifierFlags: [], timestamp: now + 0.02,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 1
-        ), let up = NSEvent.mouseEvent(
-            with: .leftMouseUp, location: end, modifierFlags: [], timestamp: now + 0.03,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
-        ) else { return }
-        NSApp.postEvent(drag1, atStart: false)
-        NSApp.postEvent(drag2, atStart: false)
-        NSApp.postEvent(up, atStart: false)
-        if NSApp.isActive {
-            NSApp.sendEvent(down)
-        } else {
-            window.sendEvent(down)
-        }
+        let down = SelfTestSupport.mouseEvent(.leftMouseDown, at: start, in: window, eventNumber: number, timestamp: now)
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseDragged, at: mid, in: window, eventNumber: number, timestamp: now + 0.01), atStart: false)
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseDragged, at: end, in: window, eventNumber: number, timestamp: now + 0.02), atStart: false)
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: end, in: window, eventNumber: number, timestamp: now + 0.03), atStart: false)
+        if NSApp.isActive { NSApp.sendEvent(down) } else { window.sendEvent(down) }
     }
 
     private func waitUntil(timeoutSeconds: Double, condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return condition()
+        await SelfTestSupport.waitUntil(timeout: .seconds(timeoutSeconds), interval: .milliseconds(50), condition: condition)
     }
 
     // MARK: 夹具生成
@@ -411,17 +382,7 @@ final class EffectsSelfTest {
     }
 
     private func writePNG(to url: URL, width: Int, height: Int, colorSpace: CGColorSpace, draw: (CGContext) -> Void) throws {
-        guard let ctx = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        draw(ctx)
-        guard let cgImage = ctx.makeImage(),
-              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        CGImageDestinationAddImage(dest, cgImage, nil)
-        guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+        try SelfTestFixtures.writePNG(to: url, width: width, height: height, colorSpace: colorSpace, draw: draw)
     }
 
     // MARK: C2.1 五种浏览方式与面板挂点
@@ -753,9 +714,7 @@ final class EffectsSelfTest {
         }
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(350))
-    }
+    private func settle() async { await SelfTestSupport.settle(350) }
 
     private func colorMatches(_ color: CGColor?, r: CGFloat, g: CGFloat, b: CGFloat) -> Bool {
         guard let color,

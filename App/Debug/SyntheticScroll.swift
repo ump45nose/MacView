@@ -31,11 +31,6 @@ enum SyntheticScroll {
         make(at: point, in: window, dx: dx, dy: dy, phase: phase)
     }
 
-    /// CoreGraphics 没有公开的 `CGEventSetWindowLocation`：带窗口号的事件从这里取窗口内的位置。只在 Debug 构建中使用。
-    private static let setWindowLocation: (@convention(c) (CGEvent, CGPoint) -> Void)? = {
-        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation").map { unsafeBitCast($0, to: (@convention(c) (CGEvent, CGPoint) -> Void).self) }
-    }()
-
     private static func make(at point: NSPoint, in window: NSWindow, dx: Double, dy: Double, phase: CGScrollPhase) -> NSEvent? {
         guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy.rounded()), wheel2: Int32(dx.rounded()), wheel3: 0) else { return nil }
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
@@ -48,7 +43,7 @@ enum SyntheticScroll {
         cg.location = CGPoint(x: screen.x, y: height - screen.y)
         // 51 是事件记录里的窗口号；NSEvent(cgEvent:) 只有带上它才知道事件属于哪个窗口。
         if let field = CGEventField(rawValue: 51) { cg.setIntegerValueField(field, value: Int64(window.windowNumber)) }
-        setWindowLocation?(cg, CGPoint(x: point.x, y: window.frame.height - point.y))
+        SelfTestSupport.setWindowLocation(cg, CGPoint(x: point.x, y: window.frame.height - point.y))
         return NSEvent(cgEvent: cg)
     }
 }

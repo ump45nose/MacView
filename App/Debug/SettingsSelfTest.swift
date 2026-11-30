@@ -191,28 +191,17 @@ final class SettingsSelfTest {
     }
 
     private func until(_ what: String, timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now + timeout
-        while !condition(), clock.now < deadline { try? await Task.sleep(for: .milliseconds(30)) }
-        if !condition() { log.check(false, "等待超时：\(what)") }
+        await SelfTestSupport.until(what, timeout: timeout, interval: .milliseconds(30), log: log, condition: condition)
     }
 
     private func makeBook(fixtures: URL) throws -> URL {
         let root = temporary.appending(path: "shelf", directoryHint: .isDirectory)
         let beta = root.appending(path: "beta", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: beta, withIntermediateDirectories: true)
-        for index in 1...5 {
-            guard let context = CGContext(
-                data: nil, width: 3000, height: 2000, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { throw SelfTestFailure.message("画不出夹具") }
-            context.setFillColor(NSColor(hue: CGFloat(index) / 6, saturation: 0.5, brightness: 0.8, alpha: 1).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: 3000, height: 2000))
-            guard let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-                throw SelfTestFailure.message("画不出夹具")
-            }
-            try data.write(to: beta.appending(path: String(format: "%03d.png", index)))
-        }
+        try SelfTestFixtures.makeBook(
+            at: beta, count: 5, width: 3000, height: 2000,
+            nameFormat: "%03d.png", saturation: 0.5, brightness: 0.8,
+            hue: { CGFloat($0 + 1) / 6 }
+        )
         return root
     }
 }

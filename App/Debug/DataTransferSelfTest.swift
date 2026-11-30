@@ -55,7 +55,6 @@ final class DataTransferSelfTest {
     private let log = SelfTestLog()
     private var logLines: [String] = []
     private var localFailures = 0
-    private var eventNumber = 1
 
     static func runIfRequested(app: AppDelegate) {
         guard let mode = UserDefaults.standard.string(forKey: launchKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -727,10 +726,7 @@ final class DataTransferSelfTest {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !(removeKeep && rel.hasSuffix("/.keep")) { try data.write(to: fileURL) }
         }
-        let proc = Process()
-        proc.executableURL = URL(filePath: "/usr/bin/ditto")
-        proc.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noacl", temp.path, destination.path]
-        try proc.run(); proc.waitUntilExit()
+        try SelfTestFixtures.makeZip(from: temp, to: destination, useDitto: true, stripMetadata: true)
     }
 
     private func copyExamplePlugin(_ name: String, to pluginsDir: URL) throws {
@@ -742,19 +738,11 @@ final class DataTransferSelfTest {
 
     private func makeBook(in root: URL, name: String, count: Int) throws -> URL {
         let dir = root.appending(path: name)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for index in 1...count {
-            let file = dir.appending(path: String(format: "%03d.png", index))
-            if FileManager.default.fileExists(atPath: file.path) { continue }
-            guard let ctx = CGContext(data: nil, width: 240, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
-            ctx.setFillColor(NSColor(hue: CGFloat(index) / CGFloat(count + 1), saturation: 0.6, brightness: 0.85, alpha: 1).cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: 240, height: 320))
-            if let img = ctx.makeImage(), let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
-                try data.write(to: file)
-            }
-        }
-        return dir
+        if FileManager.default.fileExists(atPath: dir.appending(path: "001.png").path) { return dir }
+        return try SelfTestFixtures.makeBook(
+            at: dir, count: count, width: 240, height: 320, nameFormat: "%03d.png",
+            saturation: 0.6, brightness: 0.85, hue: { CGFloat($0 + 1) / CGFloat(count + 1) }
+        )
     }
 
     private func fileMenu() -> NSMenu? { NSApp.mainMenu?.items.first { $0.title == "文件" || $0.title == "File" }?.submenu }
@@ -770,45 +758,18 @@ final class DataTransferSelfTest {
         fileMenu()?.items.first { $0.title == app.catalog.title(of: command) }
     }
 
-    private func triggerMenuItem(_ item: NSMenuItem) {
-        if let menu = item.menu {
-            menu.delegate?.menuWillOpen?(menu); menu.update()
-            let idx = menu.index(of: item)
-            if idx >= 0 { menu.performActionForItem(at: idx); menu.delegate?.menuDidClose?(menu); return }
-            menu.delegate?.menuDidClose?(menu)
-        }
-        if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
-    }
+    private func triggerMenuItem(_ item: NSMenuItem) { SelfTestSupport.triggerMenuItem(item, openMenu: true) }
 
     private func sendKey(_ keyCode: Int, chars: String, to window: NSWindow) {
-        let ts = ProcessInfo.processInfo.systemUptime
-        for (type, dt) in [(NSEvent.EventType.keyDown, 0.0), (.keyUp, 0.02)] {
-            if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ts + dt,
-                                        windowNumber: window.windowNumber, context: nil, characters: chars,
-                                        charactersIgnoringModifiers: chars, isARepeat: false, keyCode: UInt16(keyCode)) {
-                NSApp.sendEvent(e)
-            }
-        }
+        SelfTestSupport.sendKeyChars(keyCode, chars: chars, to: window)
     }
 
     private func clickButton(_ button: NSButton, in window: NSWindow) {
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        let ts = ProcessInfo.processInfo.systemUptime
-        eventNumber += 1
-        for (type, dt, p) in [(NSEvent.EventType.leftMouseDown, 0.0, Float(1)), (.leftMouseUp, 0.02, Float(0))] {
-            if let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ts + dt,
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1, pressure: p) {
-                NSApp.sendEvent(e)
-            }
-        }
+        SelfTestSupport.sendMouseClick(at: SelfTestSupport.windowCenter(of: button), in: window)
     }
 
     private func allText(in alert: NSAlert) -> String {
-        ([alert.messageText, alert.informativeText] + (alert.accessoryView.map(texts(in:)) ?? [])).joined(separator: "\n")
-    }
-
-    private func texts(in view: NSView) -> [String] {
-        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts(in:))
+        ([alert.messageText, alert.informativeText] + (alert.accessoryView.map { SelfTestSupport.collectTexts(in: $0) } ?? [])).joined(separator: "\n")
     }
 
     private func posixPermissions(of url: URL) -> Int? {
@@ -831,32 +792,17 @@ final class DataTransferSelfTest {
     }
 
     private func waitForWebPanel(_ id: PanelID, in dock: WindowDock) async -> PluginWebPanel? {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if let panel = dock.panels[id] as? PluginWebPanel { return panel }
-            await settle(50)
-        }
-        return nil
+        await SelfTestSupport.waitForWebPanel(id, in: dock, timeoutMs: 5000)
     }
 
     private func evalJS(_ panel: PluginWebPanel, _ body: String) async -> String? {
-        guard let webView = panel.webView else { return nil }
-        return await withCheckedContinuation { continuation in
-            webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
-                continuation.resume(returning: (try? result.get()) as? String)
-            }
-        }
+        await SelfTestSupport.evalAsyncJS(panel, body)
     }
 
-    private func settle(_ ms: Int = 100) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    private func settle(_ ms: Int = 100) async { await SelfTestSupport.settle(ms) }
 
     private func waitUntil(timeoutMs: Int, _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(30))
-        }
-        return condition()
+        await SelfTestSupport.waitUntil(timeoutMs: timeoutMs, condition: condition)
     }
 }
 

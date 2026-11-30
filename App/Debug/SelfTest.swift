@@ -362,49 +362,21 @@ final class SelfTest {
     // MARK: 工具
 
     /// 让 AppKit 完成布局、绘制和排队的主线程任务。
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(400))
-    }
+    private func settle() async { await SelfTestSupport.settle(400) }
 
     /// 等到会话中的书列举完并满足条件，最多 10 秒。
     private func waitForBook(_ controller: ReaderWindowController, until condition: (Book) -> Bool) async {
-        for _ in 0..<200 where !(controller.session.book.map { $0.isEnumerated && condition($0) } ?? false) {
-            try? await Task.sleep(for: .milliseconds(50))
+        _ = await SelfTestSupport.waitUntil(timeout: .seconds(10), interval: .milliseconds(50)) {
+            controller.session.book.map { $0.isEnumerated && condition($0) } ?? false
         }
     }
 
-    /// 合成一次按下与抬起，经 NSApp 分派，与真实键盘输入走同一条路径。
-    /// 命令经 Task 异步执行，发送后稍等再检查。
-    ///
-    /// App 处于前台时经 `NSApp.sendEvent` 分派；屏幕锁定等原因无法激活时，按 NSApplication 的顺序手动分派：
-    /// 窗口的 performKeyEquivalent → 菜单栏的 performKeyEquivalent → 窗口的 sendEvent（第一响应者）。
     private func send(_ keyCode: Int, _ flags: NSEvent.ModifierFlags = []) async {
-        guard let window = NSApp.keyWindow ?? target else {
+        guard NSApp.keyWindow != nil || target != nil else {
             log.check(false, "没有可以接收按键的窗口")
             return
         }
-        var cgFlags = CGEventFlags()
-        if flags.contains(.command) { cgFlags.insert(.maskCommand) }
-        if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
-        if flags.contains(.control) { cgFlags.insert(.maskControl) }
-        if flags.contains(.shift) { cgFlags.insert(.maskShift) }
-        for down in [true, false] {
-            // 经 CGEvent 生成，字符按当前键盘布局换算，方向键等自带的 function 标志也由系统补上。
-            guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-            guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-            let type = event.type
-            if NSApp.keyWindow != nil {
-                NSApp.sendEvent(event)
-            } else if type == .keyUp {
-                window.sendEvent(event)
-            } else {
-                if !window.performKeyEquivalent(with: event), NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
-                    window.sendEvent(event)
-                }
-            }
-        }
-        try? await Task.sleep(for: .milliseconds(40))
+        await SelfTestSupport.sendKey(keyCode, flags: flags, in: target, sleepMs: 40)
     }
 
     /// ⌘G 打开页码输入框，输入页码并回车。

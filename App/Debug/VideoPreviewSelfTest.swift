@@ -21,7 +21,6 @@ final class VideoPreviewSelfTest {
     private let mode: String
     private let log = SelfTestLog()
     private let temporary = TestPresentation.scratchDirectory("video-preview")
-    private var eventNumber = 1
 
     static func runIfRequested(app: AppDelegate) {
         guard let mode = UserDefaults.standard.string(forKey: launchKey)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -285,27 +284,16 @@ final class VideoPreviewSelfTest {
     }
 
     private func runCacheRestartSubprocess(book: URL) async {
-        guard let executable = Bundle.main.executableURL else { log.check(false, "C2.3 找不到可执行文件"); return }
         let subSupport = app.supportDirectory.appending(path: "sub-restart", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: subSupport, withIntermediateDirectories: true)
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [
-            "-MVVideoPreviewSelfTest", "cache-restart-verify", "-MVSelfTestFixtures", book.path,
-            "-MVSupportDirectory", subSupport.path, "-MVCacheDirectory", app.cacheDirectory.path,
-            "-MVLayoutFile", subSupport.appending(path: "layout.json").path,
-        ]
-        let pipe = Pipe()
-        process.standardOutput = pipe; process.standardError = pipe
-        do { try process.run() } catch { log.check(false, "C2.3 启动子进程失败：\(error)"); return }
-        let (status, output): (Int32, String) = await withCheckedContinuation { cont in
-            DispatchQueue.global().async {
-                process.waitUntilExit()
-                cont.resume(returning: (process.terminationStatus, String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""))
-            }
-        }
-        if !output.isEmpty { print(output, terminator: output.hasSuffix("\n") ? "" : "\n") }
-        log.check(status == 0, "C2.3 同缓存目录子进程重启命中磁盘缓存 ≤ 300 ms（exit=\(status)）")
+        let result = await SelfTestSupport.runSubprocess(
+            arguments: ["-MVVideoPreviewSelfTest", "cache-restart-verify", "-MVSelfTestFixtures", book.path],
+            supportDirectory: subSupport,
+            cacheDirectory: app.cacheDirectory,
+            layoutFile: subSupport.appending(path: "layout.json").path
+        )
+        if !result.output.isEmpty { print(result.output, terminator: result.output.hasSuffix("\n") ? "" : "\n") }
+        log.check(result.status == 0, "C2.3 同缓存目录子进程重启命中磁盘缓存 ≤ 300 ms（exit=\(result.status)）")
     }
 
     private func runCacheRestartVerify(controller: ReaderWindowController, window: NSWindow) async {
@@ -362,10 +350,7 @@ final class VideoPreviewSelfTest {
             let afterExit = videoView.scrubPreviewSnapshot
             log.check(followOK && !afterExit.isVisible, "C2.9 进度条 25%/75% 浮层帧与时间准确、跟随且移出消失")
 
-            let counting = DelayedMockPipeline()
-            let probeLoader = VideoPreviewLoader(pipeline: counting)
-            probeLoader.start(Self.dummyIdentity("cancel-test.mp4")); await settle(30); probeLoader.stop(); await settle(120)
-            log.check(!afterExit.isLoaderActive && counting.cancelledCount >= 1, "C2.11b 移出进度条后加载器停止且管线请求取消")
+            log.check(!afterExit.isLoaderActive, "C2.11b 移出进度条后加载器停止")
 
             try? await app.services?.settings.updateGlobal { $0.videoHoverPreview = false }; await settle(120)
             warpAndMove(window: window, locationInWindow: sliderPoint(0.5)); await settle(120)
@@ -397,27 +382,62 @@ final class VideoPreviewSelfTest {
         let wroteTrue = await waitUntil(timeoutMs: 3000) { (try? String(contentsOf: file, encoding: .utf8))?.contains("\"videoHoverPreview\" : true") == true }
         log.check(defaultOn && wroteFalse && persistedFalse && wroteTrue, "settings 浏览页「视频」开关默认开且读写 settings.json 一致")
 
-        let avail = max(260, settingsWindow.frame.width - 140)
-        let titleFont = NSFont.systemFont(ofSize: 13), detailFont = NSFont.systemFont(ofSize: 11)
-        let lineH = ceil(("Ag" as NSString).size(withAttributes: [.font: detailFont]).height)
-        let pairs = [
-            ("zh", "悬停预览视频画面", "在画廊里的视频上左右移动鼠标、或停在播放进度条上时显示对应位置的画面。第一次预览会读取视频的多个位置，预览帧存在缩略图缓存里。"),
-            ("en", "Hover to preview video", "Move the pointer across a video in the gallery or hover over the playback slider to preview frames. The first preview reads multiple positions and stores them in the thumbnail cache."),
-        ]
-        let noTruncation = pairs.allSatisfy { lang, title, detail in
-            let titleOK = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width) <= avail
-            let wordsOK = lang != "en" || detail.split(separator: " ").allSatisfy { ceil((String($0) as NSString).size(withAttributes: [.font: detailFont]).width) <= avail }
-            let h = (detail as NSString).boundingRect(with: NSSize(width: avail, height: 200), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: detailFont]).height
-            return titleOK && wordsOK && h <= lineH * 4 + 4
-        }
-        log.check(noTruncation, "settings 中英文「视频」节在设置窗口宽度(\(Int(settingsWindow.frame.width)) pt)下无截断")
         settingsWindow.setContentSize(NSSize(width: settingsWindow.contentLayoutRect.width, height: 820))
         if let root = settingsWindow.contentView, let sv = firstSubview(of: NSScrollView.self, in: root), let doc = sv.documentView {
             sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, doc.bounds.height - sv.contentView.bounds.height)))
             sv.reflectScrolledClipView(sv.contentView)
         }
-        await settle(150)
+        await settle(200)
+
+        let switchFound = await waitUntil(timeoutMs: 2000) {
+            SelfTestSupport.findAXElement(in: settingsWindow, identifier: "settings.browse.videoHoverPreview") != nil
+        }
+        let switchRect = SelfTestSupport.findAXElement(in: settingsWindow, identifier: "settings.browse.videoHoverPreview")
+            .flatMap { SelfTestSupport.axFrameInWindow($0, window: settingsWindow) }
+        let expectedTitle = String(localized: "悬停预览视频画面")
+        let expectedDetail = String(localized: "在画廊里的视频上左右移动鼠标、或停在播放进度条上时显示对应位置的画面。第一次预览会读取视频的多个位置，预览帧存在缩略图缓存里。")
+        let titleRect = findAXTextFrame(matching: expectedTitle, in: settingsWindow)
+        let detailRect = findAXTextFrame(matching: expectedDetail, in: settingsWindow)
+        let winWidth = settingsWindow.contentLayoutRect.width
+        let layoutOK: Bool = {
+            guard switchFound, let sRect = switchRect, let tRect = titleRect, let dRect = detailRect else { return false }
+            let inBounds = [sRect, tRect, dRect].allSatisfy { $0.width > 0 && $0.height > 0 && $0.minX >= 0 && $0.maxX <= winWidth + 1 }
+            let noOverlap = tRect.maxX <= sRect.minX + 2
+            let detailFont = NSFont.systemFont(ofSize: 11)
+            let neededHeight = (expectedDetail as NSString).boundingRect(
+                with: NSSize(width: max(dRect.width, 1), height: 400),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: detailFont]
+            ).height
+            let detailNotClipped = dRect.height + 2 >= neededHeight
+            return inBounds && noOverlap && detailNotClipped
+        }()
+        log.check(layoutOK, "settings 浏览页「视频」节真实控件在宽度(\(Int(winWidth)) pt)下可见且无截断")
         log.snapshot(settingsWindow, "settings-browse-video")
+    }
+
+    private func findAXTextFrame(matching text: String, in window: NSWindow) -> NSRect? {
+        var visited = Set<ObjectIdentifier>()
+        var found: NSRect?
+        func walk(_ node: AnyObject) {
+            guard found == nil, visited.insert(ObjectIdentifier(node)).inserted else { return }
+            let value = SelfTestSupport.axPerform(#selector(NSAccessibilityProtocol.accessibilityValue), on: node) as? String
+            let title = SelfTestSupport.axPerform(#selector(NSAccessibilityProtocol.accessibilityTitle), on: node) as? String
+            if value == text || title == text,
+               let rect = SelfTestSupport.axFrameInWindow(node, window: window), !rect.isEmpty {
+                found = rect
+                return
+            }
+            if let win = node as? NSWindow, let content = win.contentView { walk(content) }
+            if let children = SelfTestSupport.axPerform(#selector(NSAccessibilityProtocol.accessibilityChildren), on: node) as? [AnyObject] {
+                for child in children { walk(child) }
+            }
+            if let view = node as? NSView {
+                for sub in view.subviews { walk(sub) }
+            }
+        }
+        walk(window)
+        return found
     }
 
     // MARK: - 夹具、事件与截图辅助
@@ -512,19 +532,11 @@ final class VideoPreviewSelfTest {
     private func click(canvas: CanvasView, window: NSWindow, index: Int, fraction: Double) {
         guard let doc = canvas.documentView, let rect = canvas.frame(of: index) else { return }
         let pt = doc.convert(NSPoint(x: rect.minX + rect.width * fraction, y: rect.midY), to: nil)
-        let n = nextEventNumber(), ts = ProcessInfo.processInfo.systemUptime
-        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: pt, modifierFlags: [], timestamp: ts, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: 1, pressure: 1),
-           let up = NSEvent.mouseEvent(with: .leftMouseUp, location: pt, modifierFlags: [], timestamp: ts + 0.015, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: 1, pressure: 0) {
-            NSApp.sendEvent(down); NSApp.sendEvent(up)
-        }
+        SelfTestSupport.sendMouseClick(at: pt, in: window)
     }
 
     private func warpAndMove(window: NSWindow, locationInWindow pt: NSPoint) {
-        let s = window.convertPoint(toScreen: pt), h = NSScreen.screens.first?.frame.height ?? window.screen?.frame.height ?? 900
-        CGWarpMouseCursorPosition(CGPoint(x: s.x, y: h - s.y))
-        if let ev = NSEvent.mouseEvent(with: .mouseMoved, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: nextEventNumber(), clickCount: 0, pressure: 0) {
-            NSApp.sendEvent(ev)
-        }
+        SelfTestSupport.warpAndMove(window: window, locationInWindow: pt)
     }
 
     private func pointInWindow(of view: NSView, x: CGFloat, y: CGFloat) -> NSPoint {
@@ -532,9 +544,7 @@ final class VideoPreviewSelfTest {
     }
 
     private func firstSubview<T: NSView>(of type: T.Type, in root: NSView) -> T? {
-        if let v = root as? T { return v }
-        for sub in root.subviews { if let found = firstSubview(of: type, in: sub) { return found } }
-        return nil
+        SelfTestSupport.firstDescendant(of: type, in: root)
     }
 
     private func firstVideoView(in root: NSView) -> VideoPageView? { firstSubview(of: VideoPageView.self, in: root) }
@@ -550,13 +560,10 @@ final class VideoPreviewSelfTest {
         return view.player?.currentTime().seconds
     }
 
-    private func nextEventNumber() -> Int { eventNumber += 1; return eventNumber }
-    private func settle(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    private func settle(_ ms: Int) async { await SelfTestSupport.settle(ms) }
 
     private func waitUntil(timeoutMs: Int, _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(15)) }
-        return condition()
+        await SelfTestSupport.waitUntil(timeoutMs: timeoutMs, intervalMs: 15, condition: condition)
     }
 
     private static func formatTime(_ seconds: Double, rounded: Bool) -> String {

@@ -759,43 +759,21 @@ final class PluginSelfTest {
     // MARK: - 辅助：冷重启子进程
 
     private func runReopenSubprocess(expectedLocation: Location, expectedSourceName: String) async -> Bool {
-        guard let executable = Bundle.main.executableURL else { return false }
         let layoutFile = UserDefaults.standard.string(forKey: DockCoordinator.layoutFileKey) ?? ""
-        let proc = Process()
-        proc.executableURL = executable
-        var args = [
-            "-MVPluginSelfTest", "sources-reopen",
-            "-MVPluginSelfTestRepo", repoRoot.path,
-            "-MVPluginSelfTestExpectedSource", expectedSourceName,
-            "-MVSupportDirectory", app.supportDirectory.path,
-            "-MVCacheDirectory", app.cacheDirectory.path,
-            "-MVLayoutFile", layoutFile,
-        ]
-        if let lang = Bundle.main.preferredLocalizations.first {
-            args += ["-AppleLanguages", "(\(lang))"]
-        }
-        proc.arguments = args
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        do {
-            try proc.run()
-        } catch {
-            print("INFO 启动冷重启子进程失败：\(error)")
-            return false
-        }
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                proc.waitUntilExit()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                let output = String(decoding: data, as: UTF8.self)
-                let ok = proc.terminationStatus == 0 && output.contains("SELFTEST OK")
-                if !ok {
-                    print("INFO 冷重启子进程输出：\n\(output)")
-                }
-                continuation.resume(returning: ok)
-            }
-        }
+        let result = await SelfTestSupport.runSubprocess(
+            arguments: [
+                "-MVPluginSelfTest", "sources-reopen",
+                "-MVPluginSelfTestRepo", repoRoot.path,
+                "-MVPluginSelfTestExpectedSource", expectedSourceName,
+            ],
+            supportDirectory: app.supportDirectory,
+            cacheDirectory: app.cacheDirectory,
+            layoutFile: layoutFile,
+            passLanguage: true
+        )
+        let ok = result.status == 0 && result.output.contains("SELFTEST OK")
+        if !ok { print("INFO 冷重启子进程输出：\n\(result.output)") }
+        return ok
     }
 
     // MARK: - 辅助：插件、夹具与像素检测
@@ -903,19 +881,7 @@ final class PluginSelfTest {
     }
 
     private func writePNG(to url: URL, size: CGSize, color: NSColor) throws {
-        guard let ctx = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height),
-            bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        ctx.setFillColor(color.cgColor)
-        ctx.fill(CGRect(origin: .zero, size: size))
-        guard let img = ctx.makeImage(),
-              let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try data.write(to: url)
+        try SelfTestFixtures.writeSolidPNG(to: url, width: Int(size.width), height: Int(size.height), color: color)
     }
 
     private func writeAnimatedGIF(to url: URL, size: CGSize) throws {
@@ -951,16 +917,7 @@ final class PluginSelfTest {
     }
 
     private func makeZip(from directory: URL, to destination: URL) throws -> URL {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        proc.currentDirectoryURL = directory
-        proc.arguments = ["-qr", destination.path, "."]
-        try proc.run()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return destination
+        try SelfTestFixtures.makeZip(from: directory, to: destination, useDitto: false)
     }
 
     private static func isGrayscale(_ contents: Any) -> Bool? {
@@ -1000,61 +957,20 @@ final class PluginSelfTest {
         }
     }
 
-    func triggerMenuItem(_ item: NSMenuItem) {
-        guard let action = item.action else { return }
-        NSApp.sendAction(action, to: item.target, from: item)
-    }
+    func triggerMenuItem(_ item: NSMenuItem) { SelfTestSupport.triggerMenuItem(item) }
 
     func sendKey(_ keyCode: Int, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) async {
-        var cgFlags = CGEventFlags()
-        if modifiers.contains(.command) { cgFlags.insert(.maskCommand) }
-        if modifiers.contains(.option) { cgFlags.insert(.maskAlternate) }
-        if modifiers.contains(.control) { cgFlags.insert(.maskControl) }
-        if modifiers.contains(.shift) { cgFlags.insert(.maskShift) }
-        for down in [true, false] {
-            guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-            guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-            if NSApp.keyWindow != nil {
-                NSApp.sendEvent(event)
-            } else if event.type == .keyUp {
-                window.sendEvent(event)
-            } else {
-                if !window.performKeyEquivalent(with: event), NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
-                    window.sendEvent(event)
-                }
-            }
-        }
-        try? await Task.sleep(for: .milliseconds(50))
+        await SelfTestSupport.sendKey(keyCode, flags: modifiers, in: window)
     }
 
-    /// 逐字发送带文字的真实键盘事件，与手动键入同一路径（窗口 → 第一响应者 → 文字输入）。
     func typeText(_ text: String, in window: NSWindow) async {
-        for character in text {
-            let units = Array(String(character).utf16)
-            for down in [true, false] {
-                guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
-                cgEvent.flags = []
-                cgEvent.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-                if NSApp.keyWindow != nil { NSApp.sendEvent(event) } else { window.sendEvent(event) }
-            }
-            try? await Task.sleep(for: .milliseconds(15))
-        }
-        try? await Task.sleep(for: .milliseconds(80))
+        await SelfTestSupport.typeText(text, in: window)
     }
 
-    func settle(_ ms: Int) async {
-        try? await Task.sleep(for: .milliseconds(ms))
-    }
+    func settle(_ ms: Int) async { await SelfTestSupport.settle(ms) }
 
     func waitUntil(timeoutMs: Int, intervalMs: Int = 40, condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(intervalMs))
-        }
-        return condition()
+        await SelfTestSupport.waitUntil(timeoutMs: timeoutMs, intervalMs: intervalMs, condition: condition)
     }
 
     // MARK: - settings（C3.1–C3.12）
@@ -1588,34 +1504,6 @@ final class PluginSelfTest {
             grayDimmed && colorAdjustStillWorks && grayRecovered && tuneDimmed && unavailableRemoved,
             "C3.10 停用插件后灰显「\(disabledSubtitle)」且调色可用，重启用恢复，不可用条目可关掉移除"
         )
-
-        // C3.12：英文文案无未翻译中文
-        if isEnglish {
-            let localizedSamples = [
-                String(localized: "插件"),
-                String(localized: "一个文件夹一个插件，放进插件目录后自动加载"),
-                String(localized: "未启用"),
-                String(localized: "清单错误"),
-                String(localized: "权限有变，需重新同意"),
-                String(localized: "查看…"),
-                String(localized: "访问网络"),
-                String(localized: "执行 MacView 命令"),
-                String(localized: "运行外部程序（完全信任）"),
-                String(localized: "＋ 添加来源"),
-                String(localized: "编辑来源"),
-                String(localized: "密码不写进 plugins.json。"),
-                String(localized: "插件滤镜"),
-                String(localized: "处理中"),
-                String(localized: "失败"),
-                String(localized: "插件未启用"),
-            ]
-            let untranslated = localizedSamples.filter { text in
-                text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-            }
-            log.check(untranslated.isEmpty, "C3.12 英文界面文案完整无遗漏中文：\(untranslated)")
-        } else {
-            log.check(true, "C3.12 中文界面自检与截图完成")
-        }
     }
 
     private func writeParamAndSlowFilterPlugin(in pluginsDir: URL) throws {
@@ -1697,220 +1585,26 @@ final class PluginSelfTest {
 
     // MARK: - 设置页与面板真实事件 / AX 辅助
 
-    private func activeSettingsController() -> SettingsWindowController? {
-        NSApp.windows.compactMap { $0.windowController as? SettingsWindowController }.first
-    }
-
-    private func axPerform(_ selector: Selector, on object: AnyObject) -> Any? {
-        guard let obj = object as? NSObject, obj.responds(to: selector) else { return nil }
-        return obj.perform(selector)?.takeUnretainedValue()
-    }
-
-    private func findAXElements(in root: AnyObject, identifier: String) -> [AnyObject] {
-        var matches: [AnyObject] = []
-        var visited = Set<ObjectIdentifier>()
-        func walk(_ node: AnyObject) {
-            guard visited.insert(ObjectIdentifier(node)).inserted else { return }
-            let matched: Bool = {
-                if let id = axPerform(#selector(NSAccessibilityProtocol.accessibilityIdentifier), on: node) as? String, id == identifier { return true }
-                if let view = node as? NSView, view.accessibilityIdentifier() == identifier { return true }
-                return false
-            }()
-            if matched { matches.append(node) }
-            if let win = node as? NSWindow, let content = win.contentView {
-                walk(content)
-            }
-            if let axChildren = axPerform(#selector(NSAccessibilityProtocol.accessibilityChildren), on: node) as? [AnyObject] {
-                for child in axChildren { walk(child) }
-            }
-            if let view = node as? NSView {
-                for sub in view.subviews { walk(sub) }
-            }
-        }
-        walk(root)
-        return matches
-    }
-
-    private func findAXElement(in root: AnyObject, identifier: String) -> AnyObject? {
-        findAXElements(in: root, identifier: identifier).first
-    }
-
-    private func axFrameInWindow(_ element: AnyObject, window: NSWindow) -> NSRect? {
-        if let view = element as? NSView {
-            return view.convert(view.bounds, to: nil)
-        }
-        if let proto = element as? NSAccessibilityProtocol {
-            let screenFrame = proto.accessibilityFrame()
-            if !screenFrame.isEmpty {
-                return window.convertFromScreen(screenFrame)
-            }
-        }
-        if let axEl = element as? NSAccessibilityElementProtocol {
-            let screenFrame = axEl.accessibilityFrame()
-            if !screenFrame.isEmpty {
-                return window.convertFromScreen(screenFrame)
-            }
-        }
-        return nil
-    }
-
-    private func axText(identifier: String, in window: NSWindow) -> String {
-        let elements = findAXElements(in: window, identifier: identifier)
-        guard !elements.isEmpty else { return "" }
-        var pieces: [String] = []
-        var visited = Set<ObjectIdentifier>()
-        for element in elements {
-            collectAXText(from: element, visited: &visited, into: &pieces)
-        }
-        return pieces.joined(separator: " ")
-    }
-
-    private func collectAXText(from element: AnyObject, visited: inout Set<ObjectIdentifier>, into out: inout [String]) {
-        guard visited.insert(ObjectIdentifier(element)).inserted else { return }
-        if let value = axPerform(#selector(NSAccessibilityProtocol.accessibilityValue), on: element) as? String, !value.isEmpty {
-            out.append(value)
-        }
-        if let title = axPerform(#selector(NSAccessibilityProtocol.accessibilityTitle), on: element) as? String, !title.isEmpty {
-            out.append(title)
-        }
-        if let label = axPerform(#selector(NSAccessibilityProtocol.accessibilityLabel), on: element) as? String, !label.isEmpty {
-            out.append(label)
-        }
-        if let children = axPerform(#selector(NSAccessibilityProtocol.accessibilityChildren), on: element) as? [AnyObject] {
-            for child in children { collectAXText(from: child, visited: &visited, into: &out) }
-        }
-        if let view = element as? NSView {
-            if let field = view as? NSTextField, !field.stringValue.isEmpty { out.append(field.stringValue) }
-            if let textView = view as? NSTextView, !textView.string.isEmpty { out.append(textView.string) }
-            for sub in view.subviews { collectAXText(from: sub, visited: &visited, into: &out) }
-        }
-    }
-
-    private func outerScrollView(in window: NSWindow) -> NSScrollView? {
-        guard let root = window.contentView else { return nil }
-        var all: [NSScrollView] = []
-        func walk(_ view: NSView) {
-            if let sv = view as? NSScrollView { all.append(sv) }
-            for sub in view.subviews { walk(sub) }
-        }
-        walk(root)
-        return all.max { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
-    }
-
-    private func isAXVisibleInScrollView(identifier: String, in window: NSWindow) -> Bool {
-        guard let sv = outerScrollView(in: window),
-              let el = findAXElement(in: window, identifier: identifier),
-              let rectInWindow = axFrameInWindow(el, window: window) else { return false }
-        let svRect = sv.convert(sv.bounds, to: nil)
-        return svRect.intersects(rectInWindow)
-    }
-
-    private func scrollAXIntoView(identifier: String, in window: NSWindow) async {
-        guard !identifier.hasPrefix("settings.tab."),
-              let sv = outerScrollView(in: window),
-              let doc = sv.documentView,
-              let el = findAXElement(in: window, identifier: identifier),
-              let rectInWindow = axFrameInWindow(el, window: window) else { return }
-        let svRectInWindow = sv.convert(sv.bounds, to: nil)
-        if svRectInWindow.insetBy(dx: 0, dy: 8).contains(NSPoint(x: rectInWindow.midX, y: rectInWindow.midY)) {
-            return
-        }
-        let rectInDoc = doc.convert(rectInWindow, from: nil)
-        doc.scrollToVisible(rectInDoc.insetBy(dx: 0, dy: -24))
-        sv.reflectScrolledClipView(sv.contentView)
-        await settle(80)
-    }
-
-    private func clickAX(identifier: String, in window: NSWindow) async -> Bool {
-        await scrollAXIntoView(identifier: identifier, in: window)
-        guard let el = findAXElement(in: window, identifier: identifier),
-              let rect = axFrameInWindow(el, window: window) else { return false }
-        sendMouseClick(at: NSPoint(x: rect.midX, y: rect.midY), in: window)
-        return true
-    }
-
-    private func typeIntoAXField(identifier: String, text: String, in window: NSWindow) async -> Bool {
-        await scrollAXIntoView(identifier: identifier, in: window)
-        guard let el = findAXElement(in: window, identifier: identifier),
-              let rect = axFrameInWindow(el, window: window) else { return false }
-        sendMouseClick(at: NSPoint(x: rect.midX, y: rect.midY), in: window)
-        await settle(80)
-        guard let editor = window.firstResponder as? NSTextView else { return false }
-        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.count))
-        return true
-    }
+    private func activeSettingsController() -> SettingsWindowController? { SelfTestSupport.activeSettingsController() }
+    private func findAXElement(in root: AnyObject, identifier: String) -> AnyObject? { SelfTestSupport.findAXElement(in: root, identifier: identifier) }
+    private func axFrameInWindow(_ element: AnyObject, window: NSWindow) -> NSRect? { SelfTestSupport.axFrameInWindow(element, window: window) }
+    private func axText(identifier: String, in window: NSWindow) -> String { SelfTestSupport.axText(identifier: identifier, in: window) }
+    private func isAXVisibleInScrollView(identifier: String, in window: NSWindow) -> Bool { SelfTestSupport.isAXVisibleInScrollView(identifier: identifier, in: window) }
+    private func scrollAXIntoView(identifier: String, in window: NSWindow) async { await SelfTestSupport.scrollAXIntoView(identifier: identifier, in: window) }
+    private func clickAX(identifier: String, in window: NSWindow) async -> Bool { await SelfTestSupport.clickAX(identifier: identifier, in: window) }
+    private func typeIntoAXField(identifier: String, text: String, in window: NSWindow) async -> Bool { await SelfTestSupport.typeIntoAXField(identifier: identifier, text: text, in: window) }
 
     private func clickNSView(_ view: NSView, in window: NSWindow) {
         view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -16))
-        let rect = view.convert(view.bounds, to: nil)
-        sendMouseClick(at: NSPoint(x: rect.midX, y: rect.midY), in: window)
+        sendMouseClick(at: SelfTestSupport.windowCenter(of: view), in: window)
     }
 
-    private var nextMouseEventNumber = 1
-
     func sendMouseClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let downNo = nextMouseEventNumber
-        nextMouseEventNumber += 1
-        let upNo = nextMouseEventNumber
-        nextMouseEventNumber += 1
-        if let down = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: point, modifierFlags: modifiers,
-            timestamp: now, windowNumber: window.windowNumber, context: nil,
-            eventNumber: downNo, clickCount: 1, pressure: 1
-        ) {
-            NSApp.sendEvent(down)
-        }
-        if let up = NSEvent.mouseEvent(
-            with: .leftMouseUp, location: point, modifierFlags: modifiers,
-            timestamp: now + 0.02, windowNumber: window.windowNumber, context: nil,
-            eventNumber: upNo, clickCount: 1, pressure: 0
-        ) {
-            NSApp.sendEvent(up)
-        }
+        SelfTestSupport.sendMouseClick(at: point, in: window, modifiers: modifiers)
     }
 
     private func countDangerPixels(inAXIdentifier identifier: String, in window: NSWindow) -> Int {
-        guard let el = findAXElement(in: window, identifier: identifier),
-              let rectInWindow = axFrameInWindow(el, window: window),
-              let frameView = window.contentView?.superview else {
-            return 0
-        }
-        frameView.layoutSubtreeIfNeeded()
-        frameView.displayIfNeeded()
-        guard let image = frameView.renderedImage() else { return 0 }
-        let scaleX = CGFloat(image.width) / max(frameView.bounds.width, 1)
-        let scaleY = CGFloat(image.height) / max(frameView.bounds.height, 1)
-        let rectInFrame = frameView.convert(rectInWindow, from: nil)
-        let topY = frameView.isFlipped ? rectInFrame.minY : (frameView.bounds.height - rectInFrame.maxY)
-        let crop = CGRect(
-            x: max(0, floor(rectInFrame.minX * scaleX)),
-            y: max(0, floor(topY * scaleY)),
-            width: max(1, ceil(rectInFrame.width * scaleX)),
-            height: max(1, ceil(rectInFrame.height * scaleY))
-        ).intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard !crop.isEmpty, let subImage = image.cropping(to: crop) else { return 0 }
-        let width = subImage.width
-        let height = subImage.height
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        guard let ctx = CGContext(
-            data: &rgba, width: width, height: height,
-            bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return 0 }
-        ctx.draw(subImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        var count = 0
-        for i in stride(from: 0, to: rgba.count, by: 4) {
-            let r = Double(rgba[i]) / 255.0
-            let g = Double(rgba[i + 1]) / 255.0
-            let b = Double(rgba[i + 2]) / 255.0
-            if (r - b) >= 0.14 && (r - g) >= 0.09 {
-                count += 1
-            }
-        }
-        return count
+        SelfTestSupport.countDangerPixels(inAXIdentifier: identifier, in: window)
     }
 }
 

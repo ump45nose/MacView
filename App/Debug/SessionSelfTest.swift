@@ -169,12 +169,7 @@ final class SessionSelfTest {
     }
 
     private func texts(in view: NSView?) -> [String] {
-        guard let view else { return [] }
-        var result: [String] = []
-        if let field = view as? NSTextField { result.append(field.stringValue) }
-        if let button = view as? NSButton { result.append(button.title) }
-        for child in view.subviews { result += texts(in: child) }
-        return result
+        view.map { SelfTestSupport.collectTexts(in: $0, includeButtons: true) } ?? []
     }
 
     /// C2.19：Mock 的卷切到 degraded、unavailable 时状态可见；失败项重试后显示。
@@ -261,25 +256,15 @@ final class SessionSelfTest {
 
     private func makeBook(_ name: String) throws {
         guard let books else { throw Failure.setup }
-        let book = books.appending(path: name)
-        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
-        for index in 1...6 {
-            guard let context = CGContext(
-                data: nil, width: 200, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { throw Failure.setup }
-            context.setFillColor(NSColor(hue: CGFloat(index) / 7, saturation: 0.5, brightness: 0.8, alpha: 1).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: 200, height: 300))
-            guard let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw Failure.setup }
-            try data.write(to: book.appending(path: String(format: "%03d.png", index)))
-        }
+        try SelfTestFixtures.makeBook(
+            at: books.appending(path: name), count: 6, width: 200, height: 300,
+            nameFormat: "%03d.png", saturation: 0.5, brightness: 0.8,
+            hue: { CGFloat($0 + 1) / 7 }
+        )
     }
 
     private func until(_ what: String, timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now + timeout
-        while !condition(), clock.now < deadline { try? await Task.sleep(for: .milliseconds(30)) }
-        if !condition() { log.check(false, "等待超时：\(what)") }
+        await SelfTestSupport.until(what, timeout: timeout, interval: .milliseconds(30), log: log, condition: condition)
     }
 
     private struct GoodSettings: Encodable {

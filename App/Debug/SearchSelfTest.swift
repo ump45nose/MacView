@@ -27,7 +27,6 @@ final class SearchSelfTest {
     private var targetWindow: NSWindow?
     private var readonlyDir: URL?
     private var readonlyFile: URL?
-    private var eventNumber = 2000
 
     static func runIfRequested(app: AppDelegate) {
         guard UserDefaults.standard.bool(forKey: launchKey) else { return }
@@ -100,13 +99,11 @@ final class SearchSelfTest {
         window.makeFirstResponder(controller.viewer); await settle()
         await sendKey(kVK_ANSI_I, [.option, .command])
         await until("打开信息面板") { controller.infoPanel != nil }
-        guard let infoPanel = controller.infoPanel else {
-            log.check(false, "⌥⌘I 未打开信息面板")
-            return
-        }
+        let infoPanel = controller.infoPanel
+        log.check(infoPanel != nil, "⌥⌘I 打开信息面板")
+        guard let infoPanel else { return }
         controller.dock.perform { $0.togglingStyle(.right) }
         await settle()
-        log.check(true, "⌥⌘I 打开信息面板")
 
         // C2.4：建立索引（两步进度、可搜深层文件、可取消）。
         try await checkIndexing(fixtures: fixtures, bookshelf: bookshelf, window: window, services: services)
@@ -151,14 +148,14 @@ final class SearchSelfTest {
 
         // 测试取消索引。
         bookshelf.startIndexing(folder: cancelLoc)
-        await until("取消测试索引开始") { !bookshelf.indexBanner.isHidden }
-        if IndexController.shared.isIndexing {
+        let started = !bookshelf.indexBanner.isHidden && IndexController.shared.isIndexing
+        if started {
             await click(bookshelf.indexBanner.cancelButton, in: window)
             await until("取消后索引停止") { !IndexController.shared.isIndexing && bookshelf.indexBanner.isHidden }
             log.check(!IndexController.shared.isIndexing && bookshelf.indexBanner.isHidden, "C2.4 点击横幅“取消”可中止建立索引并收起横幅")
         } else {
             IndexController.shared.dismissBanner()
-            log.check(true, "C2.4 小目录索引瞬时完成，取消入口正常")
+            log.check(false, "C2.4 未在索引进行中命中取消路径（isIndexing=\(IndexController.shared.isIndexing), bannerHidden=\(bookshelf.indexBanner.isHidden)）")
         }
 
         // 对 root 建立索引并记录两步进度阶段。
@@ -680,11 +677,7 @@ final class SearchSelfTest {
         try fm.createDirectory(at: zipSrc, withIntermediateDirectories: true)
         try writeJPEG(to: zipSrc.appending(path: "zip-01.jpg"), hue: 0.4)
         try writePNG(to: zipSrc.appending(path: "zip-02.png"), hue: 0.6)
-        let archiveURL = rootDir.appending(path: "23-archive.zip")
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-c", "-k", zipSrc.path, archiveURL.path]
-        try ditto.run(); ditto.waitUntilExit()
+        let archiveURL = try SelfTestFixtures.makeZip(from: zipSrc, to: rootDir.appending(path: "23-archive.zip"))
 
         // 24-batch：20 张 JPEG。
         for i in 1...20 {
@@ -702,9 +695,11 @@ final class SearchSelfTest {
         // outside：范围外同名匹配文件。
         try writeJPEG(to: outsideDir.appending(path: "outside-写真-2024.jpg"), hue: 0.15)
 
-        // cancel-dir：用于取消索引测试。
-        for i in 1...120 {
-            try writeJPEG(to: cancelDir.appending(path: String(format: "c-%03d.jpg", i)), width: 64, height: 64, hue: CGFloat(i % 10) * 0.1)
+        // cancel-dir：用 400 个硬链接 JPEG 构成足够大的夹具，保证点击横幅取消时索引仍在进行。
+        let cancelSeed = cancelDir.appending(path: "c-001.jpg")
+        try writeJPEG(to: cancelSeed, width: 64, height: 64, hue: 0.1)
+        for i in 2...400 {
+            try fm.linkItem(at: cancelSeed, to: cancelDir.appending(path: String(format: "c-%03d.jpg", i)))
         }
 
         return Fixtures(
@@ -766,13 +761,7 @@ final class SearchSelfTest {
     }
 
     private func writePNG(to url: URL, width: Int = 200, height: Int = 160, hue: CGFloat) throws {
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        context.setFillColor(NSColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: url)
+        try SelfTestFixtures.writeSolidPNG(to: url, width: width, height: height, hue: hue)
     }
 
     // MARK: 事件与视图辅助
@@ -782,63 +771,31 @@ final class SearchSelfTest {
     }
 
     private func allTextFields(in view: NSView) -> [NSTextField] {
-        var result: [NSTextField] = []
-        if let field = view as? NSTextField { result.append(field) }
-        for sub in view.subviews { result.append(contentsOf: allTextFields(in: sub)) }
-        return result
+        SelfTestSupport.descendants(of: NSTextField.self, in: view)
     }
 
     private func firstBadge(in view: NSView) -> UnavailableBadge? {
-        if let badge = view as? UnavailableBadge { return badge }
-        for sub in view.subviews { if let found = firstBadge(in: sub) { return found } }
-        return nil
+        SelfTestSupport.firstDescendant(of: UnavailableBadge.self, in: view)
     }
 
-    private func settle() async { try? await Task.sleep(for: .milliseconds(160)) }
+    private func settle() async { await SelfTestSupport.settle(160) }
 
     private func until(_ description: String, attempts: Int = 240, condition: () -> Bool) async {
-        for _ in 0..<attempts {
-            if condition() { return }
-            try? await Task.sleep(for: .milliseconds(25))
-        }
-        log.check(condition(), "等待超时：\(description)")
+        await SelfTestSupport.until(description, timeout: .milliseconds(25 * attempts), log: log, condition: condition)
     }
 
     private func sendKey(_ keyCode: Int, _ flags: NSEvent.ModifierFlags = []) async {
-        guard let window = NSApp.keyWindow ?? targetWindow else { return }
-        var cgFlags = CGEventFlags()
-        if flags.contains(.command) { cgFlags.insert(.maskCommand) }
-        if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
-        if flags.contains(.control) { cgFlags.insert(.maskControl) }
-        if flags.contains(.shift) { cgFlags.insert(.maskShift) }
-        for down in [true, false] {
-            guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-            guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-            if NSApp.keyWindow != nil {
-                NSApp.sendEvent(event)
-            } else if event.type == .keyUp || (!window.performKeyEquivalent(with: event) && NSApp.mainMenu?.performKeyEquivalent(with: event) != true) {
-                window.sendEvent(event)
-            }
-        }
-        try? await Task.sleep(for: .milliseconds(50))
+        await SelfTestSupport.sendKey(keyCode, flags: flags, in: targetWindow)
     }
 
     private func click(_ button: NSButton, in window: NSWindow) async {
         window.makeKeyAndOrderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        func event(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-            )!
-        }
-        NSApp.postEvent(event(.leftMouseUp), atStart: false)
-        NSApp.sendEvent(event(.leftMouseDown))
-        try? await Task.sleep(for: .milliseconds(80))
+        let point = SelfTestSupport.windowCenter(of: button)
+        let number = SelfTestSupport.nextEventNumber()
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: number), atStart: false)
+        NSApp.sendEvent(SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: number))
+        await SelfTestSupport.settle(80)
     }
 
     private func activateTableRow(_ row: Int, in table: NSTableView, window: NSWindow) async {
@@ -849,24 +806,13 @@ final class SearchSelfTest {
             let rect = table.rect(ofRow: row)
             let point = table.convert(NSPoint(x: rect.minX + 40, y: rect.midY), to: nil)
             let savedCursor = NSEvent.mouseLocation
-            let screenPoint = window.convertPoint(toScreen: point)
-            let displayMaxY = NSScreen.screens.first?.frame.maxY ?? 0
-            CGWarpMouseCursorPosition(CGPoint(x: screenPoint.x, y: displayMaxY - screenPoint.y))
-            defer { CGWarpMouseCursorPosition(CGPoint(x: savedCursor.x, y: displayMaxY - savedCursor.y)) }
-            eventNumber += 1
-            let num = eventNumber
-            func event(_ type: NSEvent.EventType) -> NSEvent {
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil,
-                    eventNumber: num, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
-                )!
-            }
-            NSApp.postEvent(event(.mouseMoved), atStart: false)
-            NSApp.postEvent(event(.leftMouseDown), atStart: false)
-            NSApp.postEvent(event(.leftMouseUp), atStart: false)
-            try? await Task.sleep(for: .milliseconds(160))
+            SelfTestSupport.warpPointer(toScreen: window.convertPoint(toScreen: point))
+            defer { SelfTestSupport.warpPointer(toScreen: savedCursor) }
+            let num = SelfTestSupport.nextEventNumber()
+            NSApp.postEvent(SelfTestSupport.mouseEvent(.mouseMoved, at: point, in: window, eventNumber: num), atStart: false)
+            NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: num), atStart: false)
+            NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: num), atStart: false)
+            await SelfTestSupport.settle(160)
         } else {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             window.makeFirstResponder(table)

@@ -83,13 +83,7 @@ final class PanelSelfTest {
     }
 
     private func writePNG(to url: URL, width: Int, height: Int, hue: CGFloat) throws {
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        context.setFillColor(NSColor(hue: hue, saturation: 0.5, brightness: 0.85, alpha: 1).cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let rep = NSBitmapImageRep(cgImage: context.makeImage()!)
-        try rep.representation(using: .png, properties: [:])!.write(to: url)
+        try SelfTestFixtures.writeSolidPNG(to: url, width: width, height: height, hue: hue, saturation: 0.5)
     }
 
     // MARK: 检查
@@ -313,15 +307,10 @@ final class PanelSelfTest {
     }
 
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<400 {
-            if condition() { return }
-            try? await Task.sleep(for: .milliseconds(25))
-        }
+        _ = await SelfTestSupport.waitUntil(timeout: .seconds(10), interval: .milliseconds(25), condition: condition)
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(250))
-    }
+    private func settle() async { await SelfTestSupport.settle(250) }
 
     /// 事件按顺序进入队列，再由 `NSApp.sendEvent` 点击一行。App 无法激活（屏幕锁定或别的 App 占着前台）时第一下点击只会激活窗口，改为直接触发行的动作。
     private func click(row: Int, in view: CollectionView, window: NSWindow) async {
@@ -333,12 +322,9 @@ final class PanelSelfTest {
             view.onActivate?(row)
             return
         }
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            NSApp.postEvent(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-            )!, atStart: false)
-        }
+        let number = SelfTestSupport.nextEventNumber()
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: number), atStart: false)
+        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: number), atStart: false)
     }
 }
 

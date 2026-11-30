@@ -75,11 +75,6 @@ final class AppearanceSelfTest {
             try? FileManager.default.removeItem(at: temporary)
             await app.services?.shutdown()
             exit(log.summarize())
-        case "settings-c310":
-            await runSettingsC310Snapshots(controller: controller, window: window)
-            try? FileManager.default.removeItem(at: temporary)
-            await app.services?.shutdown()
-            exit(log.summarize())
         default:
             log.check(false, "未知的 -MVAppearanceSelfTest 模式：\(mode)")
             try? FileManager.default.removeItem(at: temporary)
@@ -740,37 +735,14 @@ final class AppearanceSelfTest {
     }
 
     private func runC210RestartSubprocess() async {
-        guard let executable = Bundle.main.executableURL else {
-            log.check(false, "C2.10 找不到当前可执行文件路径")
-            return
-        }
         let layoutPath = UserDefaults.standard.string(forKey: DockCoordinator.layoutFileKey)
             ?? app.supportDirectory.appending(path: "layout-restart.json").path
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [
-            "-MVAppearanceSelfTest", "restart-verify",
-            "-MVSupportDirectory", app.supportDirectory.path,
-            "-MVCacheDirectory", app.cacheDirectory.path,
-            "-MVLayoutFile", layoutPath,
-        ]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-        } catch {
-            log.check(false, "C2.10 启动重启验证子进程失败：\(error)")
-            return
-        }
-        let result: (status: Int32, output: String) = await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                process.waitUntilExit()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                let text = String(data: data, encoding: .utf8) ?? ""
-                continuation.resume(returning: (process.terminationStatus, text))
-            }
-        }
+        let result = await SelfTestSupport.runSubprocess(
+            arguments: ["-MVAppearanceSelfTest", "restart-verify"],
+            supportDirectory: app.supportDirectory,
+            cacheDirectory: app.cacheDirectory,
+            layoutFile: layoutPath
+        )
         if !result.output.isEmpty {
             print(result.output, terminator: result.output.hasSuffix("\n") ? "" : "\n")
             fflush(stdout)
@@ -852,32 +824,10 @@ final class AppearanceSelfTest {
     }
 
     private func writeSolidPNG(to url: URL, r: UInt8, g: UInt8, b: UInt8) throws {
-        let width = 800
-        let height = 800
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        for i in stride(from: 0, to: pixels.count, by: 4) {
-            pixels[i] = r
-            pixels[i + 1] = g
-            pixels[i + 2] = b
-            pixels[i + 3] = 255
-        }
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let image = ctx.makeImage(),
-              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw NSError(domain: "AppearanceSelfTest", code: 1)
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else {
-            throw NSError(domain: "AppearanceSelfTest", code: 2)
-        }
+        try SelfTestFixtures.writeSolidPNG(
+            to: url, width: 800, height: 800,
+            color: NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+        )
     }
 
     private func openBook(_ controller: ReaderWindowController, url: URL) async {
@@ -920,32 +870,14 @@ final class AppearanceSelfTest {
     }
 
     private func warpCursorToWindow(_ window: NSWindow, x: CGFloat, y: CGFloat) {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? window.screen?.frame.height ?? 900
-        let cgPoint = CGPoint(x: x, y: primaryHeight - y)
-        CGWarpMouseCursorPosition(cgPoint)
-        // 同步发一个 mouseMoved，确保在合成环境下也能立即刷新追踪区。
-        let locationInWindow = NSPoint(x: x - window.frame.minX, y: y - window.frame.minY)
-        if let event = NSEvent.mouseEvent(
-            with: .mouseMoved,
-            location: locationInWindow,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 0,
-            pressure: 0
-        ) {
-            NSApp.sendEvent(event)
-        }
+        SelfTestSupport.warpAndMove(window: window, locationInWindow: NSPoint(x: x - window.frame.minX, y: y - window.frame.minY))
     }
 
     private func clickToolbarButton(identifier: String, in window: NSWindow) async -> Bool {
         guard let themeFrame = window.contentView?.superview else { return false }
         let targetTitle = app.catalog.title(of: CommandID(identifier))
         guard let button = findButton(in: themeFrame, matchingTitleOrToolTip: targetTitle) else { return false }
-        let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        sendMouseClick(at: center, in: window, modifiers: [])
+        sendMouseClick(at: SelfTestSupport.windowCenter(of: button), in: window, modifiers: [])
         return true
     }
 
@@ -965,33 +897,7 @@ final class AppearanceSelfTest {
     }
 
     private func sendMouseClick(at pointInWindow: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags) {
-        let now = ProcessInfo.processInfo.systemUptime
-        if let down = NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: pointInWindow,
-            modifierFlags: modifiers,
-            timestamp: now,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 1
-        ) {
-            NSApp.sendEvent(down)
-        }
-        if let up = NSEvent.mouseEvent(
-            with: .leftMouseUp,
-            location: pointInWindow,
-            modifierFlags: modifiers,
-            timestamp: now + 0.02,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 2,
-            clickCount: 1,
-            pressure: 0
-        ) {
-            NSApp.sendEvent(up)
-        }
+        SelfTestSupport.sendMouseClick(at: pointInWindow, in: window, modifiers: modifiers)
     }
 
     private func menuItemState(for commandID: CommandID) -> NSControl.StateValue? {
@@ -1003,16 +909,11 @@ final class AppearanceSelfTest {
     }
 
     private func waitUntil(timeoutMs: Int, condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(30))
-        }
-        return condition()
+        await SelfTestSupport.waitUntil(timeoutMs: timeoutMs, condition: condition)
     }
 
     private func settle(_ ms: Int = 100) async {
-        try? await Task.sleep(for: .milliseconds(ms))
+        await SelfTestSupport.settle(ms)
     }
 
     // MARK: background 自检（C2.11–C2.14）
@@ -1486,40 +1387,7 @@ final class AppearanceSelfTest {
     }
 
     private nonisolated static func writeMinimalMP4(to url: URL) async throws {
-        try? FileManager.default.removeItem(at: url)
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: 160,
-            AVVideoHeightKey: 120,
-        ])
-        let receiver = writer.inputPixelBufferReceiver(
-            for: input,
-            pixelBufferAttributes: CVPixelBufferCreationAttributes(
-                pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
-                size: CVImageSize(width: 160, height: 120)
-            )
-        )
-        try writer.start()
-        writer.startSession(atSourceTime: .zero)
-        for index in 0..<2 {
-            guard let pool = receiver.pixelBufferPool else {
-                throw NSError(domain: "AppearanceSelfTest", code: 11)
-            }
-            var buffer = try pool.makeMutablePixelBuffer()
-            buffer.accessUnsafeMutableRawPlaneBytes { planes in
-                for plane in planes {
-                    plane.bytes.initializeMemory(as: UInt8.self, repeating: UInt8(80 + index * 40))
-                }
-            }
-            try await receiver.append(CVReadOnlyPixelBuffer(buffer), with: CMTime(value: Int64(index), timescale: 2))
-        }
-        receiver.finish()
-        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            throw writer.error ?? NSError(domain: "AppearanceSelfTest", code: 12)
-        }
+        try await SelfTestFixtures.writeMinimalMP4(to: url, width: 160, height: 120, frames: 2, timescale: 2, durationSeconds: 1)
     }
 
     // MARK: fonts 自检（C3.1–C3.4）
@@ -1925,14 +1793,10 @@ final class AppearanceSelfTest {
     }
 
     private func findView(in root: NSView, identifier: String) -> NSView? {
-        if root.identifier?.rawValue == identifier { return root }
-        for sub in root.subviews {
-            if let found = findView(in: sub, identifier: identifier) { return found }
-        }
-        return nil
+        SelfTestSupport.findView(identifier: identifier, in: root)
     }
 
-    // MARK: settings 自检（C3.5–C3.9）
+    // MARK: settings 自检（C3.5–C3.10）
 
     private func runSettingsSuite(controller: ReaderWindowController, window: NSWindow) async {
         guard let services = app.services, let dock = app.dock else {
@@ -1974,6 +1838,7 @@ final class AppearanceSelfTest {
             await checkC37bMultiWindowAndNoWindow(controllerA: controller, settings: settings, settingsWindow: settingsWindow, dock: dock)
             await checkC38InvalidSchemesFile(settings: settings, settingsWindow: settingsWindow, dock: dock)
             await checkC39WindowMenuManageSchemes(settings: settings, settingsWindow: settingsWindow, dock: dock)
+            await checkC310TabsAndWindowMenu(settings: settings, settingsWindow: settingsWindow)
         } catch {
             log.check(false, "settings 自检异常：\(error)")
         }
@@ -2337,11 +2202,12 @@ final class AppearanceSelfTest {
         settingsWindow: NSWindow,
         dock: DockCoordinator
     ) async {
-        let schemesSubmenu = NSMenu(title: String(localized: "布局方案"))
+        let schemesSubmenu = NSMenu(title: app.catalog.title(of: .layoutSchemeApply))
         _ = app.populateLayoutSchemesMenu(schemesSubmenu)
+        let manageTitle = app.catalog.title(of: .layoutSchemeManage)
         let hasTrailingManageWithSchemes = schemesSubmenu.items.count >= 2
             && schemesSubmenu.items[schemesSubmenu.items.count - 2].isSeparatorItem
-            && schemesSubmenu.items.last?.title == String(localized: "管理布局方案…")
+            && schemesSubmenu.items.last?.title == manageTitle
 
         // 先切到 browse 页并关闭设置窗口，再执行 layout.scheme.manage 命令。
         settings.state.page = .browse
@@ -2368,69 +2234,32 @@ final class AppearanceSelfTest {
         )
     }
 
-    // MARK: C3.10 英文浅色/深色截图与宽度核对
+    // MARK: C3.10 宽度与窗口菜单对照
 
-    private func runSettingsC310Snapshots(controller: ReaderWindowController, window: NSWindow) async {
-        guard let dock = app.dock else { return }
-        _ = await waitUntil(timeoutMs: 2500) { self.app.appearance?.hasApplied == true }
-
-        // 准备两个示例方案，便于截图展示与设计稿第 1 节一致的完整外观页。
-        dock.perform(in: controller.dock) { _ in
-            DockLayout(left: DockArea(panels: [DockPanels.bookshelf, DockPanels.pageList], size: 240), right: DockArea(panels: [DockPanels.info], size: 260), bottom: DockArea(size: 200))
-        }
-        await settle(100)
-        try? await dock.saveScheme(named: "Reading", from: controller.dock)
-        dock.perform(in: controller.dock) { _ in
-            DockLayout(left: DockArea(panels: [DockPanels.bookshelf], size: 240), right: DockArea(panels: [DockPanels.classify, DockPanels.effects], size: 260), bottom: DockArea(panels: [PanelID("history")], size: 180))
-        }
-        await settle(100)
-        try? await dock.saveScheme(named: "Organizing", from: controller.dock)
-
-        guard let settings = app.openSettings(page: .appearance), let settingsWindow = settings.window else {
-            log.check(false, "C3.10 无法打开设置窗口")
-            return
-        }
-        settingsWindow.makeKeyAndOrderFront(nil)
-        await settle(250)
-
+    private func checkC310TabsAndWindowMenu(settings: SettingsWindowController, settingsWindow: NSWindow) async {
         let modeTag = isDarkAppearance(settingsWindow.effectiveAppearance) ? "dark" : "light"
-        let outDirPath = UserDefaults.standard.string(forKey: "MVAppearanceScreenshotsDir")
-        let outDir = outDirPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
-        if let outDir {
-            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        }
-
         for width in [680.0, 640.0] {
             settingsWindow.setContentSize(NSSize(width: width, height: 620))
             await settle(250)
             let tabsOK = checkTabsSingleRow(in: settingsWindow)
             log.check(tabsOK, "C3.10(\(modeTag)) 宽 \(Int(width)) 下 10 个页签单行居中无截断=\(tabsOK)")
-
-            if let outDir {
-                if let img = log.snapshot(settingsWindow, "c310-\(modeTag)-\(Int(width))-top", captureImage: true) {
-                    savePNG(img, to: outDir.appending(path: "c310-\(modeTag)-\(Int(width))-top.png"))
-                }
-                settings.show(page: .appearance, scrollTo: AppearanceSettingsSection.schemes.rawValue)
-                await settle(250)
-                if let img = log.snapshot(settingsWindow, "c310-\(modeTag)-\(Int(width))-schemes", captureImage: true) {
-                    savePNG(img, to: outDir.appending(path: "c310-\(modeTag)-\(Int(width))-schemes.png"))
-                }
-                settings.show(page: .appearance, scrollTo: AppearanceSettingsSection.theme.rawValue)
-                await settle(150)
-            }
+            log.snapshot(settingsWindow, "c310-\(modeTag)-\(Int(width))-top")
+            settings.show(page: .appearance, scrollTo: AppearanceSettingsSection.schemes.rawValue)
+            await settle(200)
+            log.snapshot(settingsWindow, "c310-\(modeTag)-\(Int(width))-schemes")
+            settings.show(page: .appearance, scrollTo: AppearanceSettingsSection.theme.rawValue)
+            await settle(100)
         }
 
-        // 核对英文“窗口”菜单新项与“管理布局方案…”。
-        let windowMenu = NSApp.windowsMenu
-        let titles = windowMenu?.items.map(\.title) ?? []
-        let schemesSub = NSMenu(title: String(localized: "布局方案"))
+        let windowMenuTitles = NSApp.windowsMenu?.items.map(\.title) ?? []
+        let expectedWindowCommands: [CommandID] = [.windowKeepOnTopToggle, .windowTitleBarAutoHideToggle, .windowBorderlessToggle]
+        let expectedTitles = expectedWindowCommands.map { app.catalog.title(of: $0) }
+        let schemesSub = NSMenu(title: app.catalog.title(of: .layoutSchemeApply))
         _ = app.populateLayoutSchemesMenu(schemesSub)
         let subTitles = schemesSub.items.map(\.title)
-        let menuOK = titles.contains("Keep on Top")
-            && titles.contains("Auto-hide Title Bar")
-            && titles.contains("Borderless")
-            && subTitles.contains("Manage Layout Schemes…")
-        log.check(menuOK, "C3.10(\(modeTag)) 英文窗口菜单新项与 Manage Layout Schemes… 完整（window=\(titles.filter { ["Keep on Top", "Auto-hide Title Bar", "Borderless"].contains($0) }), submenuLast=\(subTitles.last ?? "nil")）")
+        let manageTitle = app.catalog.title(of: .layoutSchemeManage)
+        let menuOK = expectedTitles.allSatisfy { windowMenuTitles.contains($0) } && subTitles.contains(manageTitle)
+        log.check(menuOK, "C3.10(\(modeTag)) 窗口菜单与模型标题一致（expected=\(expectedTitles), submenuLast=\(subTitles.last ?? "nil")）")
     }
 
     // MARK: settings 自检辅助
@@ -2453,12 +2282,6 @@ final class AppearanceSelfTest {
         let rightGap = window.frame.width - last.maxX
         let centered = abs(leftGap - rightGap) <= 4.0
         return sameRow && withinBounds && nonOverlapping && centered
-    }
-
-    private func savePNG(_ image: CGImage, to url: URL) {
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
-        CGImageDestinationFinalize(dest)
     }
 
     private func storedSchemes() -> [LayoutScheme] {
@@ -2506,22 +2329,15 @@ final class AppearanceSelfTest {
     }
 
     private func findView<T: NSView>(in root: NSView?, matchingFrameInWindow rect: NSRect) -> T? {
-        guard let root else { return nil }
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        if let view = root as? T,
-           view.convert(view.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(center) {
-            return view
-        }
-        for sub in root.subviews {
-            if let found: T = findView(in: sub, matchingFrameInWindow: rect) { return found }
-        }
-        return nil
+        SelfTestSupport.findView(in: root, matchingFrameInWindow: rect)
     }
 
     private func selectPopupItem(identifier: String, title: String, in window: NSWindow) -> Bool {
         guard let root = window.contentView else { return false }
         let popup: NSPopUpButton? = {
-            if let direct = findPopUpButton(in: root, identifier: identifier) { return direct }
+            if let direct = SelfTestSupport.descendants(of: NSPopUpButton.self, in: root).first(where: {
+                $0.accessibilityIdentifier() == identifier || $0.identifier?.rawValue == identifier
+            }) { return direct }
             if let el = findAXElement(in: window, identifier: identifier),
                let rect = axFrameInWindow(el, window: window) {
                 return findView(in: root, matchingFrameInWindow: rect)
@@ -2538,96 +2354,29 @@ final class AppearanceSelfTest {
         return true
     }
 
-    private func findPopUpButton(in root: NSView, identifier: String) -> NSPopUpButton? {
-        if let popup = root as? NSPopUpButton,
-           popup.accessibilityIdentifier() == identifier || popup.identifier?.rawValue == identifier {
-            return popup
-        }
-        for sub in root.subviews {
-            if let found = findPopUpButton(in: sub, identifier: identifier) { return found }
-        }
-        return nil
-    }
-
     private func clickButton(titled title: String, in window: NSWindow) -> Bool {
         guard let root = window.contentView else { return false }
-        if let button = findNSButton(in: root, titled: title) {
-            let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-            sendMouseClick(at: center, in: window, modifiers: [])
+        if let button = SelfTestSupport.descendants(of: NSButton.self, in: root).first(where: { $0.title == title }) {
+            sendMouseClick(at: SelfTestSupport.windowCenter(of: button), in: window, modifiers: [])
             return true
         }
         guard let button = findButton(in: root, matchingTitleOrToolTip: title) else { return false }
-        let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        sendMouseClick(at: center, in: window, modifiers: [])
+        sendMouseClick(at: SelfTestSupport.windowCenter(of: button), in: window, modifiers: [])
         return true
     }
 
-    private func findNSButton(in root: NSView, titled title: String) -> NSButton? {
-        if let button = root as? NSButton, button.title == title {
-            return button
-        }
-        for sub in root.subviews {
-            if let found = findNSButton(in: sub, titled: title) { return found }
-        }
-        return nil
-    }
-
     private func findAXElement(in root: AnyObject, identifier: String) -> AnyObject? {
-        if let proto = root as? NSAccessibilityProtocol, proto.accessibilityIdentifier() == identifier {
-            return root
-        }
-        if let id = (root as? NSAccessibilityElementProtocol)?.accessibilityIdentifier?(), id == identifier {
-            return root
-        }
-        if let view = root as? NSView, view.accessibilityIdentifier() == identifier {
-            return view
-        }
-        var children: [AnyObject] = []
-        if let win = root as? NSWindow {
-            if let content = win.contentView { children.append(content) }
-        }
-        if let proto = root as? NSAccessibilityProtocol,
-           let axChildren = proto.accessibilityChildren() as? [AnyObject] {
-            children.append(contentsOf: axChildren)
-        }
-        if let view = root as? NSView {
-            if let axChildren = view.accessibilityChildren() as? [AnyObject] {
-                children.append(contentsOf: axChildren)
-            }
-            children.append(contentsOf: view.subviews)
-        }
-        var seen = Set<ObjectIdentifier>()
-        for child in children {
-            guard seen.insert(ObjectIdentifier(child)).inserted else { continue }
-            if let found = findAXElement(in: child, identifier: identifier) {
-                return found
-            }
-        }
-        return nil
+        SelfTestSupport.findAXElement(in: root, identifier: identifier)
     }
 
     private func axFrameInWindow(_ element: AnyObject, window: NSWindow) -> NSRect? {
-        if let view = element as? NSView {
-            return view.convert(view.bounds, to: nil)
-        }
-        if let proto = element as? NSAccessibilityProtocol {
-            let screenFrame = proto.accessibilityFrame()
-            if !screenFrame.isEmpty {
-                return window.convertFromScreen(screenFrame)
-            }
-        }
-        if let axEl = element as? NSAccessibilityElementProtocol {
-            let screenFrame = axEl.accessibilityFrame()
-            if !screenFrame.isEmpty {
-                return window.convertFromScreen(screenFrame)
-            }
-        }
-        return nil
+        SelfTestSupport.axFrameInWindow(element, window: window)
     }
 
     private func isButtonDisabled(identifier: String, title: String, in window: NSWindow) -> Bool {
         if isAXDisabled(identifier: identifier, in: window) { return true }
-        if let root = window.contentView, let button = findNSButton(in: root, titled: title) {
+        if let root = window.contentView,
+           let button = SelfTestSupport.descendants(of: NSButton.self, in: root).first(where: { $0.title == title }) {
             return !button.isEnabled
         }
         return false
@@ -2653,10 +2402,7 @@ final class AppearanceSelfTest {
     }
 
     private func clickAX(identifier: String, in window: NSWindow) -> Bool {
-        guard let el = findAXElement(in: window, identifier: identifier),
-              let rect = axFrameInWindow(el, window: window) else { return false }
-        sendMouseClick(at: NSPoint(x: rect.midX, y: rect.midY), in: window, modifiers: [])
-        return true
+        SelfTestSupport.clickAXSync(identifier: identifier, in: window)
     }
 
     private func clickAXStepperIncrement(identifier: String, in window: NSWindow) -> Bool {
@@ -2672,33 +2418,7 @@ final class AppearanceSelfTest {
               let rect = axFrameInWindow(el, window: window) else { return false }
         let start = NSPoint(x: rect.maxX - 6, y: rect.midY)
         let targetX = rect.minX + 6 + (rect.width - 12) * min(max(fraction, 0), 1)
-        let end = NSPoint(x: targetX, y: rect.midY)
-        let now = ProcessInfo.processInfo.systemUptime
-        if let down = NSEvent.mouseEvent(
-            with: .leftMouseDown, location: start, modifierFlags: [],
-            timestamp: now, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 20, clickCount: 1, pressure: 1
-        ) {
-            NSApp.sendEvent(down)
-        }
-        for step in 1...4 {
-            let t = CGFloat(step) / 4.0
-            let pt = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y)
-            if let drag = NSEvent.mouseEvent(
-                with: .leftMouseDragged, location: pt, modifierFlags: [],
-                timestamp: now + 0.01 * Double(step), windowNumber: window.windowNumber, context: nil,
-                eventNumber: 20, clickCount: 1, pressure: 1
-            ) {
-                NSApp.sendEvent(drag)
-            }
-        }
-        if let up = NSEvent.mouseEvent(
-            with: .leftMouseUp, location: end, modifierFlags: [],
-            timestamp: now + 0.06, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 20, clickCount: 1, pressure: 0
-        ) {
-            NSApp.sendEvent(up)
-        }
+        SelfTestSupport.sendMouseDrag(from: start, to: NSPoint(x: targetX, y: rect.midY), in: window, steps: 4)
         return true
     }
 }

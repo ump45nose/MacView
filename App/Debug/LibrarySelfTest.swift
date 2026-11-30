@@ -699,47 +699,19 @@ final class LibrarySelfTest {
         }
         let source = temporary.appending(path: "charlie-src", directoryHint: .isDirectory)
         try writePages(3, into: source, hue: 0.55)
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-c", "-k", source.path, shelf.appending(path: "charlie.zip").path]
-        try ditto.run(); ditto.waitUntilExit()
+        try SelfTestFixtures.makeZip(from: source, to: shelf.appending(path: "charlie.zip"))
         let delta = shelf.appending(path: "delta", directoryHint: .isDirectory)
         try writePages(2, into: delta, hue: 0.8)
-        try await Self.writeVideo(to: delta.appending(path: "clip.mp4"))
+        try await SelfTestFixtures.writeMinimalMP4(to: delta.appending(path: "clip.mp4"))
         shelfLocation = try await services.sources.location(for: shelf)
     }
 
     private func writePages(_ count: Int, into directory: URL, hue: CGFloat) throws {
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        for index in 1...count {
-            let width = 400, height = 560
-            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw Failure(description: "建不了图") }
-            context.setFillColor(NSColor(hue: (hue + CGFloat(index) * 0.07).truncatingRemainder(dividingBy: 1), saturation: 0.45, brightness: 0.85, alpha: 1).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            try NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!.write(to: directory.appending(path: String(format: "%03d.png", index)))
-        }
-    }
-
-    /// 6 帧、2 秒的 H.264 视频。
-    private nonisolated static func writeVideo(to url: URL) async throws {
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240])
-        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: CVPixelBufferCreationAttributes(
-            pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA), size: CVImageSize(width: 320, height: 240)))
-        try writer.start()
-        writer.startSession(atSourceTime: .zero)
-        for index in 0..<6 {
-            guard let pool = receiver.pixelBufferPool else { throw Failure(description: "没有像素缓冲池") }
-            var buffer = try pool.makeMutablePixelBuffer()
-            buffer.accessUnsafeMutableRawPlaneBytes { planes in
-                for plane in planes { plane.bytes.initializeMemory(as: UInt8.self, repeating: UInt8(60 + index * 25)) }
-            }
-            try await receiver.append(CVReadOnlyPixelBuffer(buffer), with: CMTime(value: Int64(index), timescale: 3))
-        }
-        receiver.finish()
-        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
-        await writer.finishWriting()
-        guard writer.status == .completed else { throw Failure(description: "视频写入失败：\(String(describing: writer.error))") }
+        try SelfTestFixtures.makeBook(
+            at: directory, count: count, width: 400, height: 560, nameFormat: "%03d.png",
+            saturation: 0.45, brightness: 0.85,
+            hue: { (hue + CGFloat($0 + 1) * 0.07).truncatingRemainder(dividingBy: 1) }
+        )
     }
 
     // MARK: 读取状态
@@ -813,16 +785,12 @@ final class LibrarySelfTest {
     private func tableView(in view: NSView) -> NSTableView { views(NSTableView.self, in: view).first! }
 
     private func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
-        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        SelfTestSupport.descendants(of: type, in: view)
     }
 
     /// 显示出来的文字：标签与文本框，按钮标题。
     private func texts(in view: NSView) -> [String] {
-        guard !view.isHidden else { return [] }
-        var own: [String] = []
-        if let field = view as? NSTextField, !field.stringValue.isEmpty { own.append(field.stringValue) }
-        if let button = view as? NSButton, !(view is NSPopUpButton), !button.attributedTitle.string.isEmpty { own.append(button.attributedTitle.string) }
-        return own + view.subviews.flatMap { texts(in: $0) }
+        SelfTestSupport.collectTexts(in: view, includeButtons: true, visibleOnly: true)
     }
 
     private func button(_ title: String, in view: NSView) -> NSButton? {
@@ -833,19 +801,7 @@ final class LibrarySelfTest {
     private func areaMenu(_ edge: DockEdge) -> NSMenu? { controller.dock.areas[edge]?.optionsMenu() }
 
     private func perform(_ menu: NSMenu?, _ path: String...) {
-        var current = menu
-        for (depth, title) in path.enumerated() {
-            let last = depth == path.count - 1
-            guard let menu = current, let index = menu.items.firstIndex(where: { $0.title == title && (last || $0.submenu != nil) }) else {
-                log.check(false, "菜单里没有“\(title)”：\(current?.items.map(\.title) ?? [])"); return
-            }
-            if last {
-                menu.update()
-                menu.performActionForItem(at: index)
-            } else {
-                current = menu.items[index].submenu
-            }
-        }
+        SelfTestSupport.performMenuPath(menu, path, log: log)
     }
 
     private func contextMenu(_ table: NSTableView, row: Int) -> NSMenu? {
@@ -860,12 +816,11 @@ final class LibrarySelfTest {
         return table.convert(NSPoint(x: rect.midX, y: rect.minY + rect.height * fraction), to: nil)
     }
 
-    private func center(of view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+    private func center(of view: NSView) -> NSPoint { SelfTestSupport.windowCenter(of: view) }
 
     /// 同一次点击或拖动的事件共用一个编号：按钮的跟踪循环只认编号与 mouseDown 相同的 mouseUp，编号 0 不算。
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, number: Int = 1, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                           context: nil, eventNumber: number, clickCount: clicks, pressure: [.leftMouseUp, .rightMouseUp].contains(type) ? 0 : 1)!
+        SelfTestSupport.mouseEvent(type, at: point, in: window, modifiers: flags, eventNumber: number, clickCount: clicks)
     }
 
     /// 点击：按真实顺序进入应用事件队列，由 NSApp.sendEvent 分发，让当前事件与控件跟踪状态保持一致。
@@ -951,23 +906,10 @@ final class LibrarySelfTest {
 
     }
 
-    private func movePointer(toScreen point: NSPoint) {
-        CGWarpMouseCursorPosition(CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - point.y))
-    }
+    private func movePointer(toScreen point: NSPoint) { SelfTestSupport.warpPointer(toScreen: point) }
 
     private func sendKey(_ keyCode: Int, _ flags: NSEvent.ModifierFlags = []) async {
-        var cgFlags = CGEventFlags()
-        if flags.contains(.command) { cgFlags.insert(.maskCommand) }
-        if flags.contains(.shift) { cgFlags.insert(.maskShift) }
-        if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
-        for down in [true, false] {
-            guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down) else { continue }
-            cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-            guard let event = NSEvent(cgEvent: cgEvent) else { continue }
-            if NSApp.keyWindow != nil { NSApp.sendEvent(event) }
-            else if event.type == .keyUp || (!window.performKeyEquivalent(with: event) && NSApp.mainMenu?.performKeyEquivalent(with: event) != true) { window.sendEvent(event) }
-        }
-        try? await Task.sleep(for: .milliseconds(80))
+        await SelfTestSupport.sendKey(keyCode, flags: flags, in: window, sleepMs: 80)
     }
 
     /// 在正在编辑的文本框里输入并回车；`text` 为 nil 时按 Esc 取消。
@@ -996,20 +938,13 @@ final class LibrarySelfTest {
     // MARK: 工具
 
     private func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
-    private func settle() async { try? await Task.sleep(for: .milliseconds(200)) }
+    private func settle() async { await SelfTestSupport.settle(200) }
     private func skip(_ message: String) { print("SKIP \(message)") }
 
     /// 等条件成立，最多 6 秒；超时只打印，结果由随后的检查判定。
     @discardableResult
     private func until(_ description: String, attempts: Int = 240, condition: () async -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(25 * attempts)
-        while ContinuousClock.now < deadline {
-            if await condition() { return true }
-            try? await Task.sleep(for: .milliseconds(25))
-        }
-        if await condition() { return true }
-        print("INFO 等待超时：\(description)")
-        return false
+        await SelfTestSupport.until(description, timeout: .milliseconds(25 * attempts), interval: .milliseconds(25), condition: condition)
     }
 }
 #endif

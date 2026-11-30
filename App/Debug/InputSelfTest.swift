@@ -18,7 +18,6 @@ final class InputSelfTest {
     private let mode: String
     private let log = SelfTestLog()
     private let temporary = TestPresentation.scratchDirectory("input")
-    private var eventNumber = 1
 
     static func runIfRequested(app: AppDelegate) {
         guard let mode = UserDefaults.standard.string(forKey: launchKey)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -444,73 +443,49 @@ final class InputSelfTest {
             }
         }
 
-        // 1. 无 menus.json 时，主菜单顶层与子菜单条目、以及查看器右键菜单逐项与改动前一致。
+        // 1. 无 menus.json 时，主菜单与查看器右键菜单由默认模型（CommandCatalog.defaultMainMenu / CoreCommands.defaultViewerContextMenu）渲染一致。
+        let defaultMain = CommandCatalog.defaultMainMenu()
+        let expectedTopTitles: [String] = [ProcessInfo.processInfo.processName] + defaultMain.roots.flatMap { root -> [String] in
+            guard case let .submenu(titleKey, _) = root else { return [] }
+            let localized = Bundle.main.localizedString(forKey: titleKey, value: nil, table: nil)
+            return titleKey == "文件" ? [localized, String(localized: "编辑")] : [localized]
+        }
         let topTitles = NSApp.mainMenu?.items.map(\.title) ?? []
-        let expectedTopTitles = [
-            ProcessInfo.processInfo.processName,
-            String(localized: "文件"),
-            String(localized: "编辑"),
-            String(localized: "显示"),
-            String(localized: "图像"),
-            String(localized: "翻页"),
-            String(localized: "书"),
-            String(localized: "脚本"),
-            String(localized: "调试"),
-            String(localized: "窗口"),
-        ]
-        log.check(topTitles == expectedTopTitles, "C2.3 无 menus.json 时主菜单顶层顺序一致：\(topTitles.joined(separator: "、"))")
+        log.check(topTitles == expectedTopTitles, "C2.3 无 menus.json 时主菜单顶层与模型一致：\(topTitles.joined(separator: "、"))")
 
         let fileSubmenuTitles = menuTitles(of: NSApp.mainMenu?.item(withTitle: String(localized: "文件"))?.submenu)
-        let expectedFileTitles = [
-            String(localized: "打开文件夹或压缩包…"), String(localized: "打开来源"), "-",
-            String(localized: "复制"), String(localized: "复制路径"), String(localized: "在 Finder 中显示"), String(localized: "用指定应用打开"), "-",
-            String(localized: "移动到"), String(localized: "复制到"), String(localized: "重命名…"), String(localized: "删除"), "-",
-            String(localized: "为此文件夹建立索引"), String(localized: "清空回收目录…"), "-",
-            String(localized: "导出用户数据…"), String(localized: "导入用户数据…"), "-",
-            String(localized: "新建窗口"), String(localized: "新建标签页"), "-",
-            String(localized: "重试失败的项"), String(localized: "设置…"), "-",
-            String(localized: "关闭"),
-        ]
-        log.check(fileSubmenuTitles == expectedFileTitles, "C2.3 无 menus.json 时“文件”子菜单条目与顺序一致：\(fileSubmenuTitles.joined(separator: "、"))")
+        let expectedFileTitles = expectedMenuTitles(from: CommandCatalog.fileMenu)
+        log.check(fileSubmenuTitles == expectedFileTitles, "C2.3 无 menus.json 时“文件”子菜单与模型一致：\(fileSubmenuTitles.joined(separator: "、"))")
 
-        let imageSubmenu = NSApp.mainMenu?.item(withTitle: String(localized: "图像"))?.submenu
-        let imageSubmenuTitles = menuTitles(of: imageSubmenu)
-        log.check(
-            imageSubmenuTitles == [String(localized: "评分"), String(localized: "编辑标签…")],
-            "C2.3 无 menus.json 时“图像”子菜单条目与顺序一致：\(imageSubmenuTitles.joined(separator: "、"))"
-        )
+        let imageSubmenuTitles = menuTitles(of: NSApp.mainMenu?.item(withTitle: String(localized: "图像"))?.submenu)
+        let expectedImageTitles = expectedMenuTitles(from: CommandCatalog.imageMenu)
+        log.check(imageSubmenuTitles == expectedImageTitles, "C2.3 无 menus.json 时“图像”子菜单与模型一致：\(imageSubmenuTitles.joined(separator: "、"))")
 
         let viewSubmenu = NSApp.mainMenu?.item(withTitle: String(localized: "显示"))?.submenu
         log.check(
-            viewSubmenu?.item(withTitle: String(localized: "套用显示配置"))?.submenu != nil,
+            viewSubmenu?.item(withTitle: dynamicTitle(for: .displayProfiles))?.submenu != nil,
             "C2.3 无 menus.json 时“显示”子菜单包含“套用显示配置”动态子菜单"
         )
 
+        let windowNodes: [MenuNode] = defaultMain.roots.compactMap { root -> [MenuNode]? in
+            guard case let .submenu(titleKey, children) = root, titleKey == "窗口" else { return nil }
+            return children
+        }.first ?? []
+        let expectedWindowTitles = [String(localized: "最小化"), String(localized: "缩放"), "-"]
+            + expectedMenuTitles(from: windowNodes)
+            + ["-", String(localized: "前置全部窗口")]
         let windowSubmenuTitles = menuTitles(of: NSApp.mainMenu?.item(withTitle: String(localized: "窗口"))?.submenu)
-        let expectedWindowTitles = [
-            String(localized: "最小化"), String(localized: "缩放"), "-",
-            String(localized: "切换全屏幕"), "-",
-            String(localized: "置顶"), String(localized: "自动隐藏标题栏"), String(localized: "无边框"), "-",
-            String(localized: "保存为布局方案…"), String(localized: "布局方案"), "-",
-            String(localized: "前置全部窗口"),
-        ]
         log.check(
             Array(windowSubmenuTitles.prefix(expectedWindowTitles.count)) == expectedWindowTitles,
-            "C2.3 无 menus.json 时“窗口”子菜单条目与顺序一致：\(windowSubmenuTitles.joined(separator: "、"))"
+            "C2.3 无 menus.json 时“窗口”子菜单与模型一致：\(windowSubmenuTitles.joined(separator: "、"))"
         )
 
         let defaultContextMenu = await presentViewerContextMenu(controller, window: window)
         let defaultContextTitles = menuTitles(of: defaultContextMenu)
-        let expectedDefaultContextTitles = [
-            String(localized: "加到播放列表"), "-",
-            String(localized: "评分"), String(localized: "编辑标签…"), "-",
-            String(localized: "复制"), String(localized: "复制路径"), String(localized: "在 Finder 中显示"), String(localized: "用指定应用打开"), "-",
-            String(localized: "移动到"), String(localized: "复制到"), String(localized: "重命名…"), String(localized: "移到废纸篓"), "-",
-            String(localized: "脚本"),
-        ]
+        let expectedDefaultContextTitles = expectedMenuTitles(from: CoreCommands.defaultViewerContextMenu, isViewerContext: true)
         log.check(
             defaultContextTitles == expectedDefaultContextTitles,
-            "C2.3 无 menus.json 时查看器右键菜单条目与顺序逐项一致：\(defaultContextTitles.joined(separator: "、"))"
+            "C2.3 无 menus.json 时查看器右键菜单与模型一致：\(defaultContextTitles.joined(separator: "、"))"
         )
 
         // 2. 写入改过的 menus.json：修改查看器右键菜单树（增删、调序、含通用命令），验证自动重载与通用命令携带点中项执行。
@@ -1143,18 +1118,12 @@ final class InputSelfTest {
     }
 
     private func findView(accessibilityID: String, in root: NSView) -> NSView? {
-        if root.accessibilityIdentifier() == accessibilityID { return root }
-        for child in root.subviews {
-            if let found = findView(accessibilityID: accessibilityID, in: child) {
-                return found
-            }
-        }
-        return nil
+        SelfTestSupport.findView(accessibilityID: accessibilityID, in: root)
     }
 
     private func sendRightDragPath(_ points: [NSPoint], in window: NSWindow) {
         guard let first = points.first, let last = points.last else { return }
-        let number = nextEventNumber()
+        let number = SelfTestSupport.nextEventNumber()
         sendMouse(.rightMouseDown, at: first, in: window, eventNumber: number)
         for point in points.dropFirst() {
             sendMouse(.rightMouseDragged, at: point, in: window, eventNumber: number)
@@ -1171,23 +1140,11 @@ final class InputSelfTest {
     }
 
     private func makeKeyDownEvent(_ keyCode: Int, flags: NSEvent.ModifierFlags = [], in window: NSWindow) -> NSEvent? {
-        var cgFlags = CGEventFlags()
-        if flags.contains(.command) { cgFlags.insert(.maskCommand) }
-        if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
-        if flags.contains(.control) { cgFlags.insert(.maskControl) }
-        if flags.contains(.shift) { cgFlags.insert(.maskShift) }
-        guard let cgEvent = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: true) else { return nil }
-        cgEvent.flags = cgFlags.union(cgEvent.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
-        return NSEvent(cgEvent: cgEvent)
+        SelfTestSupport.makeKeyEvent(keyCode, flags: flags, keyDown: true)
     }
 
     private func sendKey(_ keyCode: Int, flags: NSEvent.ModifierFlags = [], in window: NSWindow) {
-        guard let event = makeKeyDownEvent(keyCode, flags: flags, in: window) else { return }
-        if NSApp.keyWindow === window {
-            NSApp.sendEvent(event)
-        } else if !window.performKeyEquivalent(with: event) {
-            window.sendEvent(event)
-        }
+        SelfTestSupport.sendKeyDown(keyCode, flags: flags, in: window)
     }
 
     private func presentViewerContextMenu(_ controller: ReaderWindowController, window: NSWindow) async -> NSMenu? {
@@ -1209,54 +1166,85 @@ final class InputSelfTest {
         (menu?.items ?? []).map { $0.isSeparatorItem ? "-" : $0.title }
     }
 
-    private func hasButton(titled title: String, in root: NSView) -> Bool {
-        if let button = root as? NSButton, button.title == title || button.attributedTitle.string == title {
-            return true
+    private func dynamicTitle(for id: DynamicMenuID) -> String {
+        switch id {
+        case .openWith: String(localized: "用指定应用打开")
+        case .moveTo: String(localized: "移动到")
+        case .copyTo: String(localized: "复制到")
+        case .displayProfiles: String(localized: "套用显示配置")
+        case .rating: String(localized: "评分")
+        case .layoutSchemes: String(localized: "布局方案")
+        case .scripts: String(localized: "脚本")
+        case .sources: String(localized: "打开来源")
+        case .pluginPanels: ""
         }
-        return root.subviews.contains { hasButton(titled: title, in: $0) }
+    }
+
+    private func expectedMenuTitles(from nodes: [MenuNode], isViewerContext: Bool = false) -> [String] {
+        var result: [String] = []
+        var pendingSeparator = false
+        for node in nodes {
+            let title: String?
+            switch node {
+            case .separator:
+                if !result.isEmpty { pendingSeparator = true }
+                continue
+            case let .command(id):
+                if isViewerContext {
+                    switch id {
+                    case .playlistAddCurrent: title = String(localized: "加到播放列表")
+                    case .playlistRemoveItem, .playlistOpenContainingBook: title = nil
+                    case .fileDelete: title = String(localized: "移到废纸篓")
+                    default: title = app.catalog.title(of: id)
+                    }
+                } else {
+                    title = app.catalog.title(of: id)
+                }
+            case let .dynamic(id):
+                let t = dynamicTitle(for: id)
+                title = t.isEmpty ? nil : t
+            case let .submenu(titleKey, _):
+                title = Bundle.main.localizedString(forKey: titleKey, value: nil, table: nil)
+            }
+            guard let title else { continue }
+            if pendingSeparator {
+                result.append("-")
+                pendingSeparator = false
+            }
+            result.append(title)
+        }
+        return result
+    }
+
+    private func hasButton(titled title: String, in root: NSView) -> Bool {
+        SelfTestSupport.descendants(of: NSButton.self, in: root).contains { $0.title == title || $0.attributedTitle.string == title }
     }
 
     // MARK: 夹具与事件工具
 
     private func makeBook(count: Int) throws -> URL {
-        let directory = temporary.appending(path: "book", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for index in 0..<count {
-            let hue = CGFloat(index) / CGFloat(max(count, 1))
-            let url = directory.appending(path: String(format: "p%02d.png", index + 1))
-            guard let context = CGContext(
-                data: nil, width: 800, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { throw CocoaError(.fileWriteUnknown) }
-            context.setFillColor(NSColor(hue: hue, saturation: 0.45, brightness: 0.9, alpha: 1).cgColor)
-            context.fill(CGRect(x: 0, y: 0, width: 800, height: 1200))
-            guard let image = context.makeImage(),
-                  let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            try data.write(to: url)
-        }
-        return directory
+        try SelfTestFixtures.makeBook(
+            at: temporary.appending(path: "book", directoryHint: .isDirectory),
+            count: count, width: 800, height: 1200, nameFormat: "p%02d.png",
+            saturation: 0.45, brightness: 0.9
+        )
     }
 
     private func openBook(_ controller: ReaderWindowController, url: URL, expectedCount: Int) async {
         controller.open([url])
-        for _ in 0..<300 {
-            if let book = controller.session.book, book.location.name == url.lastPathComponent,
-               book.pages.count == expectedCount, book.pages.allSatisfy({ $0.metadata != nil }) {
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(25))
+        _ = await SelfTestSupport.waitUntil(timeoutMs: 7500, intervalMs: 25) {
+            guard let book = controller.session.book else { return false }
+            return book.location.name == url.lastPathComponent
+                && book.pages.count == expectedCount
+                && book.pages.allSatisfy { $0.metadata != nil }
         }
         await settle()
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(200))
-    }
+    private func settle() async { await SelfTestSupport.settle(200) }
 
     private func windowCenter(of view: NSView) -> NSPoint {
-        windowPoint(in: view, xFraction: 0.5, yFraction: 0.5)
+        SelfTestSupport.windowCenter(of: view)
     }
 
     private func windowPoint(in view: NSView, xFraction: CGFloat, yFraction: CGFloat) -> NSPoint {
@@ -1268,16 +1256,8 @@ final class InputSelfTest {
     }
 
     private func sendLeftClick(at point: NSPoint, in window: NSWindow) {
-        let number = nextEventNumber()
-        sendMouse(.leftMouseDown, at: point, in: window, eventNumber: number)
-        sendMouse(.leftMouseUp, at: point, in: window, eventNumber: number)
+        SelfTestSupport.sendMouseClick(at: point, in: window)
     }
-
-    private static let setWindowLocation: (@convention(c) (CGEvent, CGPoint) -> Void)? = {
-        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation").map {
-            unsafeBitCast($0, to: (@convention(c) (CGEvent, CGPoint) -> Void).self)
-        }
-    }()
 
     private func sendMouseWheel(
         at point: NSPoint,
@@ -1305,63 +1285,24 @@ final class InputSelfTest {
         if let field = CGEventField(rawValue: 51) {
             cg.setIntegerValueField(field, value: Int64(window.windowNumber))
         }
-        Self.setWindowLocation?(cg, CGPoint(x: point.x, y: window.frame.height - point.y))
+        SelfTestSupport.setWindowLocation(cg, CGPoint(x: point.x, y: window.frame.height - point.y))
         if let event = NSEvent(cgEvent: cg) {
             NSApp.sendEvent(event)
         }
     }
 
-    private func nextEventNumber() -> Int {
-        eventNumber += 1
-        return eventNumber
-    }
+    private func nextEventNumber() -> Int { SelfTestSupport.nextEventNumber() }
 
     private func sendMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, eventNumber customNumber: Int? = nil) {
-        let number = customNumber ?? nextEventNumber()
-        let isUp = type == .leftMouseUp || type == .rightMouseUp
-        let event = NSEvent.mouseEvent(
-            with: type,
-            location: point,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: number,
-            clickCount: 1,
-            pressure: isUp ? 0 : 1
-        )!
-        NSApp.sendEvent(event)
+        NSApp.sendEvent(SelfTestSupport.mouseEvent(type, at: point, in: window, eventNumber: customNumber))
     }
 
     private func sendRightDrag(from start: NSPoint, to end: NSPoint, in window: NSWindow, steps: Int = 4) {
-        let number = nextEventNumber()
-        sendMouse(.rightMouseDown, at: start, in: window, eventNumber: number)
-        for step in 1...steps {
-            let t = CGFloat(step) / CGFloat(steps)
-            let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            sendMouse(.rightMouseDragged, at: point, in: window, eventNumber: number)
-        }
-        sendMouse(.rightMouseUp, at: end, in: window, eventNumber: number)
+        SelfTestSupport.sendMouseDrag(from: start, to: end, in: window, steps: steps, button: .rightMouseDown)
     }
 
     private func sendEscapeKey(in window: NSWindow) {
-        let event = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "\u{1B}",
-            charactersIgnoringModifiers: "\u{1B}",
-            isARepeat: false,
-            keyCode: 53
-        )!
-        if NSApp.isActive {
-            NSApp.sendEvent(event)
-        } else {
-            window.sendEvent(event)
-        }
+        SelfTestSupport.sendEscapeKey(in: window)
     }
 }
 #endif

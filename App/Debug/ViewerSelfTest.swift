@@ -60,28 +60,14 @@ final class ViewerSelfTest {
 
     /// 40 页 1200×1800 的书，每页不同的颜色。
     private func makeBook() throws -> URL {
-        let directory = temporary.appending(path: "book")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for index in 0..<40 {
-            let hue = CGFloat(index) / 40
-            try writePNG(to: directory.appending(path: String(format: "p%03d.png", index + 1)), size: CGSize(width: 1200, height: 1800)) { context in
-                context.setFillColor(NSColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1).cgColor)
-                context.fill(CGRect(x: 0, y: 0, width: 1200, height: 1800))
-            }
-        }
-        return directory
+        try SelfTestFixtures.makeBook(
+            at: temporary.appending(path: "book"), count: 40,
+            width: 1200, height: 1800, saturation: 0.5, brightness: 0.9
+        )
     }
 
     private func writePNG(to url: URL, size: CGSize, draw: (CGContext) -> Void) throws {
-        guard let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        draw(context)
-        guard let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try data.write(to: url)
+        try SelfTestFixtures.writePNG(to: url, width: Int(size.width), height: Int(size.height), draw: draw)
     }
 
     // MARK: C2.3
@@ -383,13 +369,8 @@ final class ViewerSelfTest {
         await open(controller, directory) { $0.pages.count == 2 && $0.pages.allSatisfy { $0.metadata != nil } }
         await checkPlayback(controller, name: "文件夹里的 mp4")
 
-        let zip = Process()
-        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        zip.currentDirectoryURL = directory
-        zip.arguments = ["-0", "-q", temporary.appending(path: "video.zip").path, "a.mp4", "b.mp4"]
-        try zip.run()
-        zip.waitUntilExit()
-        await open(controller, temporary.appending(path: "video.zip")) { $0.pages.count == 2 && $0.pages.allSatisfy { $0.metadata != nil } }
+        let videoZip = try SelfTestFixtures.makeZip(from: directory, to: temporary.appending(path: "video.zip"), useDitto: false, storeOnly: true)
+        await open(controller, videoZip) { $0.pages.count == 2 && $0.pages.allSatisfy { $0.metadata != nil } }
         await checkPlayback(controller, name: "压缩包内的 mp4")
     }
 
@@ -460,29 +441,17 @@ final class ViewerSelfTest {
         try? await app.services?.commands.perform(id, arguments: arguments, context: CommandContext(session: controller.session.id, scope: .viewer))
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(250))
-    }
-
-    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent {
-        NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-        )!
-    }
+    private func settle() async { await SelfTestSupport.settle(250) }
 
     private func click(at point: NSPoint, in window: NSWindow) {
-        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point, in: window))
-        NSApp.sendEvent(mouseEvent(.leftMouseUp, at: point, in: window))
+        SelfTestSupport.sendMouseClick(at: point, in: window)
     }
 
     private func drag(_ view: NSView, in window: NSWindow, by delta: CGPoint) {
-        let start = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let start = SelfTestSupport.windowCenter(of: view)
         // 窗口坐标的 y 向上，视图的 y 向下。
         let end = NSPoint(x: start.x + delta.x, y: start.y - delta.y)
-        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: start, in: window))
-        NSApp.sendEvent(mouseEvent(.leftMouseDragged, at: end, in: window))
-        NSApp.sendEvent(mouseEvent(.leftMouseUp, at: end, in: window))
+        SelfTestSupport.sendMouseDrag(from: start, to: end, in: window, steps: 1)
     }
 
     private func sendScroll(in view: NSView, window: NSWindow, deltaY: Double, steps: Int) async {

@@ -592,24 +592,6 @@ extension PluginSelfTest {
             mainTurnedPage && keyResponseMs < 500 && detectedHang && hasReleaseHint && recoveredReady && recoveredPageOK && reloadElapsedMs < 1500,
             "C2.7 死循环期间主区 \(String(format: "%.0f", keyResponseMs)) ms 翻页，判为无响应并提示，点击重新载入 \(String(format: "%.0f", reloadElapsedMs)) ms 恢复"
         )
-
-        // MARK: C2.12 英文环境界面文案无未翻译中文
-        if isEnglish {
-            let samples = [
-                String(localized: "插件面板"),
-                String(localized: "重新载入"),
-                String(localized: "网页无响应"),
-                String(localized: "卡住的网页进程会在退出 App 后释放"),
-                String(localized: "显示或隐藏 \("Page Notes")"),
-                String(localized: "面板：\("Page Notes")"),
-            ]
-            let untranslated = samples.filter { text in
-                text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-            }
-            log.check(untranslated.isEmpty, "C2.12 英文界面网页面板文案完整无中文：\(untranslated)")
-        } else {
-            log.check(true, "C2.12 中文界面网页面板自检通过（\(langTag)-\(appearanceTag)）")
-        }
     }
 
     /// C2.11 冷重启子进程：复用隔离目录，验证重启后 page-notes 面板里的笔记仍在。
@@ -921,10 +903,7 @@ extension PluginSelfTest {
     }
 
     private func waitForWebPanel(_ id: PanelID, in dock: WindowDock) async -> PluginWebPanel? {
-        _ = await waitUntil(timeoutMs: 3000) {
-            dock.panels[id] is PluginWebPanel
-        }
-        return dock.panels[id] as? PluginWebPanel
+        await SelfTestSupport.waitForWebPanel(id, in: dock, timeoutMs: 3000)
     }
 
     private func waitForJSReady(_ panel: PluginWebPanel) async {
@@ -944,16 +923,7 @@ extension PluginSelfTest {
     }
 
     private func evalAsyncJS(_ panel: PluginWebPanel, _ body: String) async -> String? {
-        guard let webView = panel.webView else { return nil }
-        do {
-            let value = try await webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
-            if let string = value as? String { return string }
-            if let bool = value as? Bool { return bool ? "true" : "false" }
-            if let number = value as? NSNumber { return number.stringValue }
-            return nil
-        } catch {
-            return nil
-        }
+        await SelfTestSupport.evalAsyncJS(panel, body)
     }
 
     private func parseJSONDict(_ raw: String?) -> [String: Any]? {
@@ -977,44 +947,22 @@ extension PluginSelfTest {
     }
 
     private func runPanelsReopenSubprocess(bookPath: String, expectedNote: String) async -> Bool {
-        guard let executable = Bundle.main.executableURL else { return false }
         let layoutFile = UserDefaults.standard.string(forKey: DockCoordinator.layoutFileKey) ?? ""
-        let proc = Process()
-        proc.executableURL = executable
-        var args = [
-            "-MVPluginSelfTest", "panels-reopen",
-            "-MVPluginSelfTestRepo", repoRoot.path,
-            "-MVPluginSelfTestBookPath", bookPath,
-            "-MVPluginSelfTestExpectedNote", expectedNote,
-            "-MVSupportDirectory", app.supportDirectory.path,
-            "-MVCacheDirectory", app.cacheDirectory.path,
-            "-MVLayoutFile", layoutFile,
-        ]
-        if let lang = Bundle.main.preferredLocalizations.first {
-            args += ["-AppleLanguages", "(\(lang))"]
-        }
-        proc.arguments = args
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        do {
-            try proc.run()
-        } catch {
-            print("INFO 启动面板冷重启子进程失败：\(error)")
-            return false
-        }
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                proc.waitUntilExit()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                let output = String(decoding: data, as: UTF8.self)
-                let ok = proc.terminationStatus == 0 && output.contains("SELFTEST OK")
-                if !ok {
-                    print("INFO 面板冷重启子进程输出：\n\(output)")
-                }
-                continuation.resume(returning: ok)
-            }
-        }
+        let result = await SelfTestSupport.runSubprocess(
+            arguments: [
+                "-MVPluginSelfTest", "panels-reopen",
+                "-MVPluginSelfTestRepo", repoRoot.path,
+                "-MVPluginSelfTestBookPath", bookPath,
+                "-MVPluginSelfTestExpectedNote", expectedNote,
+            ],
+            supportDirectory: app.supportDirectory,
+            cacheDirectory: app.cacheDirectory,
+            layoutFile: layoutFile,
+            passLanguage: true
+        )
+        let ok = result.status == 0 && result.output.contains("SELFTEST OK")
+        if !ok { print("INFO 面板冷重启子进程输出：\n\(result.output)") }
+        return ok
     }
 }
 

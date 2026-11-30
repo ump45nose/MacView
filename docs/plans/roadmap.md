@@ -314,6 +314,9 @@ S6 留给关口 G6：
 
 网页面板、PDF/EPUB/HDR、AI 超分、高级效果、等大网格、幻灯片。
 
+后续自检稳定性加固（发布前清理审查记录，暂不改）：
+- 自检脆弱项（10 项）：`ViewerSelfTest` 预载翻页单帧硬阈值、`ScriptSelfTest` 慢事件翻页单帧阈值、`VideoPreviewSelfTest` Debug 耗时硬阈值、`AppearanceSelfTest` `settings.json` 500 ms 热重载超时、`PluginSelfTest`/`ScriptSelfTest` 主线程卡顿与停止超时、`PluginPanelSelfTest` WKWebView 跨进程耗时阈值、`FileOpsSelfTest` S5 全机网卡流量统计、`SessionSelfTest` 固定 2.5 s 睡眠后强杀、`DataTransferSelfTest` 120 ms 主线程计时器采样、`DockSelfTest` 分隔线拖动后首击吞错与 `InputSelfTest` 锁屏检测。详见发布前清理审查报告 `audit-B-selftests-scripts.md`「脆弱」一节。
+
 ## P0 需求与任务的对应
 
 | 需求（requirements.md §3 P0） | 任务 |

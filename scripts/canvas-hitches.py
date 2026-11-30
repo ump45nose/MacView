@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """按阶段汇总画布测试的 Animation Hitches 录制。
 
-用法：scripts/canvas-hitches.py <录制.trace> <画布测试结果.json | -> [输出.json]
+用法：scripts/canvas-hitches.py <录制.trace> <阶段结果.json | -> [输出.json]
 
-画布测试结果由 `-MVCanvasTestReport` 写出，其中各阶段的起止时间是显示链接时间戳，
-与录制的 mach_absolute_time 同一时基，据此把录制切成阶段。手动滚动的录制没有结果文件，
-传 `-` 时整段录制作为一个阶段。每个阶段统计：
+阶段结果 JSON 记录各阶段的起止显示链接时间戳（与录制的 mach_absolute_time 同一时基），
+据此把录制切成阶段。手动滚动或整段录制的场景没有阶段文件，传 `-` 时整段录制作为一个阶段。每个阶段统计：
 - 帧：MacView 提交并上屏的帧（帧生命周期在阶段内结束）；
 - 帧时间：每帧为一个刷新间隔，被判为 hitch 的帧再加上 hitch 时长。内容不变时 App 不提交新帧，
   这段空闲不算帧时间，所以不直接用相邻两帧上屏的间隔；

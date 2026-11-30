@@ -450,10 +450,7 @@ final class DockSelfTest {
     }
 
     private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent {
-        NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-        )!
+        SelfTestSupport.mouseEvent(type, at: point, in: window, eventNumber: 0)
     }
 
     /// 视图的 `mouseDown` 会进入跟踪循环，后续事件要先放进队列。
@@ -498,9 +495,7 @@ final class DockSelfTest {
         }
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(300))
-    }
+    private func settle() async { await SelfTestSupport.settle(300) }
 
     private func describe(_ layout: DockLayout) -> String {
         let encoder = JSONEncoder()
