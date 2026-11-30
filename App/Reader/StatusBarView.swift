@@ -160,11 +160,15 @@ final class StatusBarView: NSView, NSTextFieldDelegate {
     }
 
     var volumeStatus: String? { volume.isHidden ? nil : volume.stringValue }
+    #if DEBUG
     var filterStatusText: String? { filterStatus.isHidden ? nil : filterStatus.stringValue }
     var pagePathText: String? { pagePath.isHidden ? nil : pagePath.stringValue }
+    #endif
     var message: String? { messageLabel.isHidden || messageLabel.stringValue.isEmpty ? nil : messageLabel.stringValue }
+    #if DEBUG
     var progressText: String? { progressRow.isHidden || progressLabel.stringValue.isEmpty ? nil : progressLabel.stringValue }
     var isShowingProgress: Bool { !progressRow.isHidden }
+    #endif
 
     func showMessage(_ text: String) {
         messageTask?.cancel()

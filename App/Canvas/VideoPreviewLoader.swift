@@ -1,5 +1,6 @@
 import MVFoundation
 import MVPipeline
+import MVSettings
 import os
 
 /// 按内容身份收预览帧；画布和视频页共用。主线程使用。
@@ -19,6 +20,21 @@ final class VideoPreviewLoader {
 
     init(pipeline: any ImagePipeline) {
         self.pipeline = pipeline
+    }
+
+    /// 监听全局「悬停预览视频画面」开关，先送出当前值再响应 `.global` 变更。
+    static func observeHoverPreviewEnabled(
+        in settings: any SettingsStore,
+        onChange: @escaping @MainActor (Bool) -> Void
+    ) -> Task<Void, Never> {
+        let changes = settings.changes()
+        return Task { @MainActor in
+            onChange(await settings.global().videoHoverPreview)
+            for await change in changes where change == .global {
+                guard !Task.isCancelled else { return }
+                onChange(await settings.global().videoHoverPreview)
+            }
+        }
     }
 
     var loadedFrameCount: Int {

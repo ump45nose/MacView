@@ -171,11 +171,11 @@ final class EffectsPanelView: NSView {
         sliderRows[field]?.slider
     }
 
+    #if DEBUG
     func swatchView(for option: BackgroundOption) -> NSView? {
         swatches[option]
     }
 
-    #if DEBUG
     func swatchLabel(for option: BackgroundOption) -> NSTextField? {
         swatches[option]?.labelField
     }

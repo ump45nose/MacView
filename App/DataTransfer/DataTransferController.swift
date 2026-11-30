@@ -344,7 +344,7 @@ final class DataTransferController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "导入用户数据并重启 MacView？")
-        let timeText = Self.formatTimestamp(manifest.createdAt)
+        let timeText = InfoPanel.formatDate(manifest.createdAt)
         alert.informativeText = String(localized: "来自「\(manifest.host)」，\(timeText) 导出（MacView \(manifest.appVersion)）：")
 
         let backupPath = Self.relativeDisplayPath(
@@ -404,7 +404,7 @@ final class DataTransferController {
     private func presentImportDone(manifest: UserDataManifest, backup: URL) async {
         guard let supportDirectory = app?.supportDirectory else { return }
         let backupPath = Self.relativeDisplayPath(for: backup, supportDirectory: supportDirectory)
-        let timeText = Self.formatTimestamp(manifest.createdAt)
+        let timeText = InfoPanel.formatDate(manifest.createdAt)
 
         let alert = NSAlert()
         alert.alertStyle = .informational
@@ -544,13 +544,6 @@ final class DataTransferController {
             attributed.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), range: range)
         }
         return attributed
-    }
-
-    private static func formatTimestamp(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
     }
 
     private static func describeExportError(_ error: any Error) -> String {

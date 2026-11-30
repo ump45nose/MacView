@@ -181,10 +181,19 @@ final class InfoPanel: DockPanel {
         owner.metadataWriter?.setTags(displayedTags.filter { $0 != tag }, origin: FileOrigin(window: owner, items: [entry]))
     }
 
-    private static let dateFormatter: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; return f }()
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    static func formatDate(_ date: Date) -> String {
+        dateFormatter.string(from: date)
+    }
 
     private static func formatTimestamp(nanos: Int64) -> String {
-        nanos > 0 ? dateFormatter.string(from: Date(timeIntervalSince1970: Double(nanos) / 1_000_000_000)) : "—"
+        nanos > 0 ? formatDate(Date(timeIntervalSince1970: Double(nanos) / 1_000_000_000)) : "—"
     }
 
     private static func formatCamera(make: String?, model: String?) -> String {

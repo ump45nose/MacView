@@ -695,11 +695,11 @@ final class PagedViewerView: NSView, NSDraggingSource {
         return !failed.isEmpty
     }
 
+    #if DEBUG
     var hasFailures: Bool {
         slots.contains { $0.failure != nil || probeFailures[$0.identity] != nil }
     }
 
-    #if DEBUG
     /// 自检：模拟停服时当前页探测失败留下的记录。
     func debugRecordProbeFailure(_ error: any Error, for identity: ContentIdentity) {
         probeFailures[identity] = error

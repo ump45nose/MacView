@@ -47,7 +47,9 @@ final class MetadataWriteController {
         changesTask?.cancel()
     }
 
+    #if DEBUG
     var pendingCount: Int { overlays.values.filter(\.isWriting).count }
+    #endif
     func overlay(for location: Location) -> OptimisticOverlay? { overlays[location] }
     func failure(for location: Location) -> FailureRecord? { failures[location] }
 

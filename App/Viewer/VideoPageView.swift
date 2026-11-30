@@ -218,8 +218,7 @@ final class VideoPageView: NSView {
     }
 
     private static func format(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
-        return total >= 3600 ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60) : String(format: "%d:%02d", total / 60, total % 60)
+        CollectionFormat.duration(seconds, roundingRule: .down)
     }
 
     @objc private func togglePlay() {
@@ -261,20 +260,10 @@ final class VideoPageView: NSView {
     // MARK: - 进度条悬停预览
 
     private func observeVideoHoverPreviewSetting(_ settings: any SettingsStore) {
-        let changes = settings.changes()
-        settingsTask = Task { [weak self] in
-            let initial = await settings.global().videoHoverPreview
-            self?.setVideoHoverPreviewEnabled(initial)
-            for await change in changes where change == .global {
-                guard !Task.isCancelled, let self else { return }
-                self.setVideoHoverPreviewEnabled(await settings.global().videoHoverPreview)
-            }
+        settingsTask = VideoPreviewLoader.observeHoverPreviewEnabled(in: settings) { [weak self] enabled in
+            self?.videoHoverPreviewEnabled = enabled
+            if !enabled { self?.stopHoverPreview() }
         }
-    }
-
-    private func setVideoHoverPreviewEnabled(_ enabled: Bool) {
-        videoHoverPreviewEnabled = enabled
-        if !enabled { stopHoverPreview() }
     }
 
     @objc private func applyFonts() {
@@ -372,7 +361,6 @@ final class VideoPageView: NSView {
     }
 
     var sliderTrackFrame: CGRect { sliderTrackRect }
-    var controlBarFrame: CGRect { bar.frame }
     #endif
 
     override func mouseEntered(with event: NSEvent) { handleSliderHover(with: event) }

@@ -41,11 +41,6 @@ final class SavePathRulePopover: NSObject {
         popover.performClose(nil)
     }
 
-    func selectCandidate(at index: Int) {
-        guard candidates.indices.contains(index) else { return }
-        pathPopup.selectItem(at: index)
-    }
-
     func submit() {
         saveClicked(nil)
     }

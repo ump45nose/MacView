@@ -72,18 +72,8 @@ class CollectionPanel: DockPanel {
             collection.onActivate = { [weak self] in self?.activate($0) }
             collection.onDoubleClick = { [weak self] in self?.doubleClicked($0) }
             collection.onContextMenu = { [weak self] indices in
-                guard let self, let owner else { return nil }
-                let items = entries(at: indices)
-                guard !items.isEmpty else { return nil }
-                let origin = FileOrigin(window: owner, items: items)
-                let menu = owner.fileOps.contextMenu(for: origin)
-                var leading = libraryMenuItems(for: items)
-                if let writer = owner.metadataWriter {
-                    if !leading.isEmpty { leading.append(.separator()) }
-                    leading.append(contentsOf: writer.contextMenuItems(for: origin))
-                }
-                for item in (leading.isEmpty ? [] : leading + [.separator()]).reversed() { menu.insertItem(item, at: 0) }
-                return menu
+                guard let self else { return nil }
+                return makeContextMenu(for: entries(at: indices))
             }
             // 拖出时在文件 URL 或文件承诺之外附上位置，供书签和播放列表面板接收。
             collection.wrapDragWriter = { [weak self] index, writer in
@@ -217,6 +207,19 @@ class CollectionPanel: DockPanel {
     func windowChanged() {}
     func reload() {}
     func sortChanged() {}
+    func makeContextMenu(for items: [Entry]) -> NSMenu? {
+        guard let owner, !items.isEmpty else { return nil }
+        let origin = FileOrigin(window: owner, items: items)
+        let menu = owner.fileOps.contextMenu(for: origin)
+        var leading = libraryMenuItems(for: items)
+        if let writer = owner.metadataWriter {
+            if !leading.isEmpty { leading.append(.separator()) }
+            leading.append(contentsOf: writer.contextMenuItems(for: origin))
+        }
+        for item in (leading.isEmpty ? [] : leading + [.separator()]).reversed() { menu.insertItem(item, at: 0) }
+        return menu
+    }
+
     func activate(_ index: Int) {}
     func doubleClicked(_ index: Int) {}
     func visibleRangeChanged(_ range: Range<Int>) {}

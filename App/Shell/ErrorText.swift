@@ -29,9 +29,6 @@ enum ErrorText {
         }
     }
 
-    /// 视频打不开或放不了时的文字。
-    static let videoFailure = String(localized: "无法播放：视频编码不受支持")
-
     static func describe(_ error: any Error) -> String {
         if let error = error as? MediaError { return describe(error) }
         if let error = error as? FileOpsError { return describe(error) }

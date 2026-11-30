@@ -814,7 +814,9 @@ final class FilePromiseDelegate: NSObject, NSFilePromiseProviderDelegate, Sendab
     private struct State { var lease: FileLease?; var task: Task<Void, Never>? }
     let entry: Entry
     private let sources: any SourceRegistry, queue: OperationQueue, state = Mutex(State())
+    #if DEBUG
     var hasActiveLease: Bool { state.withLock { $0.lease != nil } }
+    #endif
 
     init(entry: Entry, sources: any SourceRegistry, queue: OperationQueue) {
         self.entry = entry; self.sources = sources; self.queue = queue

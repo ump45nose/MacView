@@ -765,21 +765,16 @@ struct PluginSourceEditorSheet: View {
     private func commit() {
         guard canSave, !isSubmitting else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var publicValues: [String: String] = [:]
-        var passwordUpdates: [String: String] = [:]
+        let passwordKeys = request.declaration.passwordFieldKeys
+        var normalized: [String: String] = [:]
         for field in request.declaration.fields {
             let raw = fieldValues[field.key] ?? ""
-            if field.type == .password {
-                if !raw.isEmpty {
-                    passwordUpdates[field.key] = raw
-                }
-            } else {
-                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    publicValues[field.key] = trimmed
-                }
+            let value = passwordKeys.contains(field.key) ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                normalized[field.key] = value
             }
         }
+        let (publicValues, passwordUpdates) = SourceInstance.partitionValues(normalized, declaration: request.declaration)
         let instance = SourceInstance(
             id: request.existing?.id ?? UUID(),
             plugin: request.plugin.id,

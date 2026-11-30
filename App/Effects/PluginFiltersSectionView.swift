@@ -94,9 +94,11 @@ final class PluginFiltersSectionView: NSView {
 
     // MARK: - 供自检查询控件与状态
 
+    #if DEBUG
     func switchControl(plugin: String, filter: String) -> NSSwitch? {
         rowViews[PluginFilterActivity.key(plugin: plugin, filter: filter)]?.toggleSwitch
     }
+    #endif
 
     func statusText(plugin: String, filter: String) -> String {
         rowViews[PluginFilterActivity.key(plugin: plugin, filter: filter)]?.currentStatusText ?? ""
@@ -106,10 +108,12 @@ final class PluginFiltersSectionView: NSView {
         rowViews[PluginFilterActivity.key(plugin: plugin, filter: filter)]?.subtitleLabel.stringValue ?? ""
     }
 
+    #if DEBUG
     func isRowDimmed(plugin: String, filter: String) -> Bool {
         guard let row = rowViews[PluginFilterActivity.key(plugin: plugin, filter: filter)] else { return false }
         return row.alphaValue < 0.9
     }
+    #endif
 
     func parameterControl(plugin: String, filter: String, key: String) -> NSView? {
         rowViews[PluginFilterActivity.key(plugin: plugin, filter: filter)]?.parameterControl(for: key)

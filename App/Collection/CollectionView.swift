@@ -91,7 +91,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private let table = CollectionTable()
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let retryMessageButton = FlatButton(font: Theme.font(.panels, size: 12), fill: Theme.raised, foreground: Theme.text, border: Theme.lineStrong, radius: 6, height: 24, padding: 12)
-    private let rowImages: CollectionRowImages
+    private let rowImages: RowThumbnailCache
     /// 列表和表格里加载失败的项，显示错误文字；点击时重试。
     private var failures: [ContentIdentity: String] = [:]
     private var isUpdatingCanvas = false
@@ -108,7 +108,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         self.itemExtent = itemExtent
         self.thumbSize = thumbSize
         canvas = CanvasView(pipeline: pipeline, settings: settings, kind: style == .grid ? .grid : .masonry, imageSource: .thumbnail, itemExtent: itemExtent)
-        rowImages = CollectionRowImages(pipeline: pipeline, settings: settings)
+        rowImages = RowThumbnailCache(pipeline: pipeline, settings: settings)
         super.init(frame: .zero)
         canvas.itemExtentRange = PanelExtent.range
         canvas.spacing = 6
@@ -415,9 +415,9 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         #endif
     }
 
+    #if DEBUG
     var hasFailures: Bool { !failures.isEmpty }
 
-    #if DEBUG
     /// 自检：模拟停服时某一行读取失败留下的记录。
     func debugRecordFailure(_ message: String, for identity: ContentIdentity) {
         failures[identity] = message
@@ -563,6 +563,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         return !valid.isEmpty ? valid : (current.flatMap { items.indices.contains($0) ? [$0] : nil } ?? [])
     }
 
+    #if DEBUG
     func selectRows(_ rows: IndexSet) {
         if style.usesCanvas {
             isUpdatingCanvas = true; canvas.select(Set(rows), focus: rows.last); isUpdatingCanvas = false
@@ -570,6 +571,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             table.selectRowIndexes(rows, byExtendingSelection: false)
         }
     }
+    #endif
 
     func contextMenu(forItemAt index: Int) -> NSMenu? {
         guard items.indices.contains(index) else { return nil }
@@ -614,7 +616,9 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
     // MARK: 自检
 
+    #if DEBUG
     var rowCount: Int { table.numberOfRows }
+    #endif
 
     func rowPointInWindow(_ row: Int) -> NSPoint? {
         guard row < table.numberOfRows else { return nil }
@@ -623,6 +627,7 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         return table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
     }
 
+    #if DEBUG
     func itemPointInWindow(_ index: Int) -> NSPoint? {
         if style.usesCanvas {
             guard index < canvas.placedCount else { return nil }
@@ -635,15 +640,14 @@ final class CollectionView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         return rowPointInWindow(index)
     }
 
-    #if DEBUG
     func clearLastDragSession() { lastDragSession = nil }
-    #endif
 
     func cellText(row: Int) -> [String] {
         (0..<table.numberOfColumns).compactMap { column in
             (table.view(atColumn: column, row: row, makeIfNecessary: true) as? CollectionCell)?.texts
         }.flatMap(\.self)
     }
+    #endif
 }
 
 /// 面板缩略图尺寸的范围。
@@ -835,11 +839,12 @@ private final class CollectionTextCell: NSView, CollectionCell {
     var texts: [String] { [label.stringValue] }
 }
 
-/// 列表封面：按身份缓存的缩略图。
+/// 列表行缩略图缓存：按身份缓存，额度跟随设置里的缩略图内存预算；支持记录失败以便列表面板不重复请求。
 @MainActor
-private final class CollectionRowImages {
+final class RowThumbnailCache {
     private let pipeline: any ImagePipeline
     private let cache = NSCache<NSString, CGImageBox>()
+    private var failures: Set<String> = []
 
     private final class CGImageBox {
         let image: CGImage
@@ -855,9 +860,22 @@ private final class CollectionRowImages {
         cache.object(forKey: identity.cacheKey as NSString)?.image
     }
 
+    func failed(_ identity: ContentIdentity) -> Bool { failures.contains(identity.cacheKey) }
+
+    func forgetFailure(_ identity: ContentIdentity) { failures.remove(identity.cacheKey) }
+
     func load(_ identity: ContentIdentity, maxPixel: Int) async throws -> CGImage {
         let image = try await pipeline.thumbnail(for: identity, maxPixel: maxPixel, priority: .visible).image
         cache.setObject(CGImageBox(image), forKey: identity.cacheKey as NSString, cost: image.bytesPerRow * image.height)
         return image
+    }
+
+    func loadRecordingFailure(_ identity: ContentIdentity, maxPixel: Int) async -> CGImage? {
+        do {
+            return try await load(identity, maxPixel: maxPixel)
+        } catch {
+            if !Task.isCancelled, !(error is CancellationError) { failures.insert(identity.cacheKey) }
+            return nil
+        }
     }
 }

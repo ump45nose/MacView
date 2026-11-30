@@ -337,14 +337,7 @@ final class CanvasView: NSScrollView {
         return true
     }
 
-    /// 窗口上正显示为失败的项。
-    var failedCount: Int {
-        tiles.values.reduce(0) { count, tile in
-            if case .failed = loader.state(of: tile.identity) { return count + 1 }
-            return count
-        }
-    }
-
+    #if DEBUG
     func cachedContents(at index: Int) -> Any? {
         guard items.indices.contains(index) else { return nil }
         return tiles[index]?.layer.contents
@@ -354,6 +347,7 @@ final class CanvasView: NSScrollView {
     func replacePipeline(_ pipeline: any ImagePipeline) {
         reloadImages(pipeline: pipeline, source: loader.source)
     }
+    #endif
 
     private func reloadImages(pipeline: any ImagePipeline, source: CanvasImageSource) {
         stopHoverPreview()
@@ -940,21 +934,9 @@ final class CanvasView: NSScrollView {
 
     private func observeVideoHoverPreviewSetting(_ settings: any SettingsStore) {
         settingsTask?.cancel()
-        let changes = settings.changes()
-        settingsTask = Task { [weak self] in
-            let initial = await settings.global().videoHoverPreview
-            self?.setVideoHoverPreviewEnabled(initial)
-            for await change in changes where change == .global {
-                guard !Task.isCancelled, let self else { return }
-                self.setVideoHoverPreviewEnabled(await settings.global().videoHoverPreview)
-            }
-        }
-    }
-
-    private func setVideoHoverPreviewEnabled(_ enabled: Bool) {
-        videoHoverPreviewEnabled = enabled
-        if !enabled {
-            stopHoverPreview()
+        settingsTask = VideoPreviewLoader.observeHoverPreviewEnabled(in: settings) { [weak self] enabled in
+            self?.videoHoverPreviewEnabled = enabled
+            if !enabled { self?.stopHoverPreview() }
         }
     }
 

@@ -39,7 +39,9 @@ final class BookshelfPanel: CollectionPanel {
     private(set) var loadError: String?
     private var isListing = false
 
+    #if DEBUG
     var currentDirectory: Location? { directory }
+    #endif
     var hasLoadError: Bool { loadError != nil }
     /// 最近跟随的书。用户离开这个目录后，只有换了书才跟回去。
     private var followedBook: Location?
@@ -158,17 +160,7 @@ final class BookshelfPanel: CollectionPanel {
     }
 
     private func searchContextMenu(for hits: [SearchHit]) -> NSMenu? {
-        guard let owner, !hits.isEmpty else { return nil }
-        let items = hits.map(\.entry)
-        let origin = FileOrigin(window: owner, items: items)
-        let menu = owner.fileOps.contextMenu(for: origin)
-        var leading = libraryMenuItems(for: items)
-        if let writer = owner.metadataWriter {
-            if !leading.isEmpty { leading.append(.separator()) }
-            leading.append(contentsOf: writer.contextMenuItems(for: origin))
-        }
-        for item in (leading.isEmpty ? [] : leading + [.separator()]).reversed() { menu.insertItem(item, at: 0) }
-        return menu
+        makeContextMenu(for: hits.map(\.entry))
     }
 
     /// 解析封面用到的服务。

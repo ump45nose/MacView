@@ -191,13 +191,13 @@ enum CollectionFormat {
     static func badge(entry: Entry, metadata: ImageMetadata?) -> String? {
         let suffix = (entry.name as NSString).pathExtension.uppercased()
         if entry.kind == .video {
-            return metadata?.duration.map(duration) ?? suffix
+            return metadata?.duration.map { duration($0) } ?? suffix
         }
         return (metadata?.frameCount ?? 1) > 1 ? suffix : nil
     }
 
-    static func duration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
+    static func duration(_ seconds: Double, roundingRule: FloatingPointRoundingRule = .toNearestOrAwayFromZero) -> String {
+        let total = max(0, Int(seconds.rounded(roundingRule)))
         return total >= 3600
             ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
             : String(format: "%d:%02d", total / 60, total % 60)

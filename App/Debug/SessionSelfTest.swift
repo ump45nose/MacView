@@ -189,7 +189,8 @@ final class SessionSelfTest {
         log.snapshot(window, "volume-degraded")
 
         environment.setVolumeState(.unavailable)
-        await until("显示无法访问") { controller.content.statusBar.volumeStatus?.contains(String(localized: "无法访问")) == true || controller.content.statusBar.volumeStatus?.contains("Unavailable") == true }
+        let unavailableStatus = String(localized: "\(environment.rootLocation.root.displayName) · 无法访问")
+        await until("显示无法访问") { controller.content.statusBar.volumeStatus == unavailableStatus }
         log.check(!banner.isHidden, "unavailable 状态可见：\(controller.content.statusBar.volumeStatus ?? "")")
         controller.session.go(.index(6))
         let failed = await waitFailed(controller)

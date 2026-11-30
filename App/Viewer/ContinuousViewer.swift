@@ -142,7 +142,7 @@ final class ContinuousViewer: NSView {
             return CanvasItem(
                 identity: page.entry.identity,
                 aspectRatio: page.metadata.flatMap { $0.pixelSize.height > 0 && $0.pixelSize.width > 0 ? Double($0.pixelSize.width) / Double($0.pixelSize.height) : nil },
-                badge: page.entry.kind == .video && !isUnavailable ? page.metadata?.duration.map(Self.duration) : nil,
+                badge: page.entry.kind == .video && !isUnavailable ? page.metadata?.duration.map { CollectionFormat.duration($0) } : nil,
                 isFailed: isUnavailable,
                 failureText: nil,
                 isVideo: page.entry.kind == .video && !isUnavailable,
@@ -329,11 +329,6 @@ final class ContinuousViewer: NSView {
 
     private func openNext() async {
         await session.openNeighborBook(.forward, sort: session.neighborSort)
-    }
-
-    private static func duration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        return total >= 3600 ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60) : String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

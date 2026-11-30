@@ -210,7 +210,7 @@ final class SettingsModel {
 
     /// 列表的顺序：按路径，子目录的规则紧跟上级并缩进。
     var displayedRules: [(rule: PathRule, depth: Int)] {
-        rules.sorted { $0.prefix.description.localizedStandardCompare($1.prefix.description) == .orderedAscending }.map { rule in
+        rules.sorted { NameOrder.compare($0.prefix.description, $1.prefix.description) == .orderedAscending }.map { rule in
             (rule, PathRule.matching(rules, for: rule.prefix).filter { $0.id != rule.id && $0.prefix != rule.prefix }.count)
         }
     }

@@ -246,11 +246,13 @@ final class PluginCoordinator {
         }
     }
 
+    #if DEBUG
     /// 插件来源根的显示名；非插件来源或已删除的来源返回 nil。
     func sourceName(for root: Location.Root) -> String? {
         guard let sourceID = PluginSourceProvider.sourceID(of: root) else { return nil }
         return services.pluginSettings?.value().sources.first { $0.id == sourceID }?.name
     }
+    #endif
 
     /// 当前效果链里已启用且对应插件处于启用状态的插件滤镜解析结果。
     func resolvedFilters(in chain: EffectChain) -> ResolvedPluginFilters {

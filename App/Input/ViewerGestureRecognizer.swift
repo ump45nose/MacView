@@ -63,10 +63,6 @@ final class ViewerGestureRecognizer {
         inputBindingsProvider?() ?? InputBindings.effective(user: KeyBindingsFile())
     }
 
-    var isTrackingRightGesture: Bool {
-        rightDrag != nil
-    }
-
     // MARK: - 右键手势
 
     func rightMouseDown(_ event: NSEvent, in sourceView: NSView, menuProvider: @escaping (NSEvent) -> NSMenu?) {

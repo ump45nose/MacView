@@ -69,7 +69,9 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
     }
 
     func focusSearchField() { window?.makeFirstResponder(searchField); searchField.currentEditor()?.selectAll(nil) }
+    #if DEBUG
     func setQueryText(_ text: String) { searchField.stringValue = text }
+    #endif
     func setMinimumRating(_ rating: Int?) { guard minimumRating != rating else { return }; minimumRating = rating; rebuildMenus(); onFilterChange?() }
     func setSelectedTags(_ tags: [String]) { guard selectedTags != tags else { return }; selectedTags = tags; rebuildMenus(); onFilterChange?() }
     func setSelectedKinds(_ kinds: Set<SearchKind>) { guard selectedKinds != kinds else { return }; selectedKinds = kinds; rebuildMenus(); onFilterChange?() }

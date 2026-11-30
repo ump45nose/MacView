@@ -301,7 +301,7 @@ final class ExtensionCommands {
         let runnable = scripts
             .filter { $0.problem == nil }
             .sorted {
-                let order = $0.name.localizedStandardCompare($1.name)
+                let order = NameOrder.compare($0.name, $1.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
             }
         scriptItems = runnable
@@ -340,7 +340,7 @@ final class ExtensionCommands {
     }
 
     private func applyExternalCommands(_ commands: [ExternalCommand], reload: Bool) {
-        let sorted = commands.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let sorted = commands.sorted { NameOrder.compare($0.name, $1.name) == .orderedAscending }
         externalItems = sorted
 
         let nextIDs = Set(sorted.map(\.id))

@@ -20,7 +20,9 @@ final class SearchController {
     private(set) var selectedTags: [String] = []
     private(set) var selectedKinds: Set<SearchKind> = []
 
+    #if DEBUG
     var resultCount: Int { lastResult?.hits.count ?? 0 }
+    #endif
     var currentTerms: [String] { currentQuery?.terms ?? [] }
     var scopeProvider: (() -> Location?)?
     var onStateChange: (() -> Void)?

@@ -33,7 +33,9 @@ final class AnimatedPageLayer: NSObject {
         self.view = view
     }
 
+    #if DEBUG
     var isPlaying: Bool { link?.isPaused == false }
+    #endif
 
     func start() {
         let pipeline = pipeline

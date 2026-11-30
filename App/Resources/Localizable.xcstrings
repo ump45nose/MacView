@@ -121,16 +121,6 @@
         }
       }
     },
-    "%@ 0 / %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 0 / %2$lld"
-          }
-        }
-      }
-    },
     "%@ · 响应缓慢 · 正在探测": {
       "localizations": {
         "en": {
@@ -157,16 +147,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ · Unavailable"
-          }
-        }
-      }
-    },
-    "%@ 不能评分和加标签。当前只支持 JPEG、TIFF、HEIC。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ files cannot be rated or tagged. Only JPEG, TIFF, and HEIC are supported."
           }
         }
       }
@@ -269,16 +249,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ has errors. Using the settings that still work"
-          }
-        }
-      }
-    },
-    "%@ 格式不能评分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ files cannot be rated"
           }
         }
       }
@@ -557,16 +527,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld deletions"
-          }
-        }
-      }
-    },
-    "%lld 次等目标卷连接后，下次启动时继续": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld will resume on next launch once the destination volume is connected"
           }
         }
       }
@@ -3407,26 +3367,6 @@
         }
       }
     },
-    "压缩包不能评分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archives cannot be rated"
-          }
-        }
-      }
-    },
-    "压缩包不能评分和加标签。当前只支持 JPEG、TIFF、HEIC。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archives cannot be rated or tagged. Only JPEG, TIFF, and HEIC are supported."
-          }
-        }
-      }
-    },
     "压缩包内的文件只读": {
       "localizations": {
         "en": {
@@ -3493,16 +3433,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reason: the previous import was interrupted and couldn’t be recovered.\nData folder: %@"
-          }
-        }
-      }
-    },
-    "原始尺寸": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actual Size"
           }
         }
       }
@@ -3687,16 +3617,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can send requests to any website."
-          }
-        }
-      }
-    },
-    "可能已被删除或移走，重新建立索引后会更新列表。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It may have been deleted or moved. Re-index to update the list."
           }
         }
       }
@@ -4529,16 +4449,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Runs %@ as you, with access to all your files and the network. Only enable plugins you trust."
-          }
-        }
-      }
-    },
-    "它所在的网络卷现在没有挂载。连接后即可打开。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Its network volume is currently not mounted. Connect to open it."
           }
         }
       }
@@ -5425,16 +5335,6 @@
         }
       }
     },
-    "当前文件格式不能评分和加标签。只支持 JPEG、TIFF、HEIC。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This file format cannot be rated or tagged. Only JPEG, TIFF, and HEIC are supported."
-          }
-        }
-      }
-    },
     "当前服务不支持文件操作": {
       "localizations": {
         "en": {
@@ -5781,16 +5681,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can’t find “%@”"
-          }
-        }
-      }
-    },
-    "找不到原文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Original File Not Found"
           }
         }
       }
@@ -6465,16 +6355,6 @@
         }
       }
     },
-    "搜索文件名": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search filenames"
-          }
-        }
-      }
-    },
     "搜索文件名…": {
       "localizations": {
         "en": {
@@ -6763,26 +6643,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Folder"
-          }
-        }
-      }
-    },
-    "文件夹不能评分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folders cannot be rated"
-          }
-        }
-      }
-    },
-    "文件夹不能评分和加标签。当前只支持 JPEG、TIFF、HEIC。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Folders cannot be rated or tagged. Only JPEG, TIFF, and HEIC are supported."
           }
         }
       }
@@ -7423,16 +7283,6 @@
         }
       }
     },
-    "无法播放：视频编码不受支持": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can’t play: unsupported video codec"
-          }
-        }
-      }
-    },
     "无法确定废纸篓的位置": {
       "comment": "Core 诊断文字，键来自 FileSystemProvider.swift",
       "extractionState": "manual",
@@ -7485,16 +7335,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can’t decode: the file is damaged or the format isn’t supported"
-          }
-        }
-      }
-    },
-    "无法访问": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable"
           }
         }
       }
@@ -7721,16 +7561,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Show or Hide Playlist"
-          }
-        }
-      }
-    },
-    "显示或隐藏效果面板": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show or Hide Effects Panel"
           }
         }
       }
@@ -9585,16 +9415,6 @@
         }
       }
     },
-    "画布测试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Canvas Test"
-          }
-        }
-      }
-    },
     "白": {
       "localizations": {
         "en": {
@@ -10115,26 +9935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "System Font"
-          }
-        }
-      }
-    },
-    "约剩 %lld 分钟": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "About %lld min left"
-          }
-        }
-      }
-    },
-    "约剩 %lld 秒": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "About %lld s left"
           }
         }
       }
@@ -10661,16 +10461,6 @@
         }
       }
     },
-    "脚本的 console 输出、错误与外部命令结果": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Script console output, errors, and external command results"
-          }
-        }
-      }
-    },
     "自动": {
       "localizations": {
         "en": {
@@ -10833,26 +10623,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Videos"
-          }
-        }
-      }
-    },
-    "视频不能评分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Videos cannot be rated"
-          }
-        }
-      }
-    },
-    "视频不能评分和加标签。当前只支持 JPEG、TIFF、HEIC。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Videos cannot be rated or tagged. Only JPEG, TIFF, and HEIC are supported."
           }
         }
       }
@@ -11163,16 +10933,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Color"
-          }
-        }
-      }
-    },
-    "调试": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Debug"
           }
         }
       }
@@ -11589,16 +11349,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This Book Has No Pages"
-          }
-        }
-      }
-    },
-    "这种文件不能评分": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This file cannot be rated"
           }
         }
       }
@@ -12449,16 +12199,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Black"
-          }
-        }
-      }
-    },
-    "默认": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto"
           }
         }
       }

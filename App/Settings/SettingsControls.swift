@@ -257,12 +257,13 @@ struct SettingsSegments<Value: Hashable>: View {
     let label: String
     let options: [(String, Value)]
     @Binding var selection: Value
+    var itemIdentifier: ((Value) -> String)? = nil
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.1) { option in
                 let isSelected = option.1 == selection
-                Button(option.0) { selection = option.1 }
+                let button = Button(option.0) { selection = option.1 }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(Color(nsColor: isSelected ? Theme.text : Theme.text2))
@@ -271,6 +272,11 @@ struct SettingsSegments<Value: Hashable>: View {
                     .background(isSelected ? Color(nsColor: Theme.raised) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
+                if let identifier = itemIdentifier?(option.1) {
+                    button.accessibilityIdentifier(identifier)
+                } else {
+                    button
+                }
             }
         }
         .padding(2)

@@ -716,6 +716,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         (NSApp.delegate as? AppDelegate)?.metadataWriter
     }
 
+    #if DEBUG
     /// 本窗口当前关联的信息面板（停靠或浮动）。
     var infoPanel: InfoPanel? {
         if let docked = dock.panels[DockPanels.info] as? InfoPanel {
@@ -739,6 +740,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         }
         return nil
     }
+    #endif
 
     /// 本窗口当前关联的书架面板（停靠或浮动）。
     var bookshelfPanel: BookshelfPanel? {
@@ -1234,7 +1236,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         let item = window?.toolbar?.items.first { $0.itemIdentifier == Self.toolbarWaterfall }
         let hidden = settings.browseMode != .waterfall
         if item?.isHidden != hidden { item?.isHidden = hidden }
-        let title = Self.sortTitle(settings.sort.key)
+        let title = SortMenu.title(settings.sort.key)
         if sortButton.menu?.items.first?.title != title { sortButton.menu?.items.first?.title = title }
         if sortButton.title != title { sortButton.title = title }
         updateWaterfallControls()
@@ -1243,17 +1245,6 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     private func updateWaterfallControls() {
         let extent = viewer.continuous.waterfallExtent
         if sizeSlider.doubleValue != extent { sizeSlider.doubleValue = extent }
-    }
-
-    private static func sortTitle(_ key: SortKey) -> String {
-        switch key {
-        case .name: String(localized: "名称")
-        case .modified: String(localized: "修改时间")
-        case .created: String(localized: "创建时间")
-        case .size: String(localized: "大小")
-        case .type: String(localized: "类型")
-        case .random: String(localized: "随机")
-        }
     }
 
     private func browseChanged(_ index: Int) {

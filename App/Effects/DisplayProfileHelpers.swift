@@ -40,15 +40,10 @@ enum DisplayProfileHelpers {
             return parts.joined(separator: " · ")
 
         case .scale:
-            let scaleName: String = switch settings.scaleMode {
-            case .original: String(localized: "实际像素")
-            case .fitWindow: String(localized: "适合窗口")
-            case .fitWidth: String(localized: "适合宽度")
-            case .fitHeight: String(localized: "适合高度")
-            case .fill: String(localized: "填满裁切")
-            case .fixed: "\(Int((settings.fixedScale * 100).rounded()))%"
-            case .devicePixel: String(localized: "设备像素 1:1")
-            }
+            let base = ViewerHUD.title(of: settings.scaleMode)
+            let scaleName = settings.scaleMode == .fixed
+                ? "\(base) \(Int((settings.fixedScale * 100).rounded()))%"
+                : base
             let upscale = settings.allowUpscale ? String(localized: "允许放大") : String(localized: "不放大")
             let resample: String = switch settings.resample {
             case .lanczos: "Lanczos"

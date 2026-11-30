@@ -44,6 +44,7 @@ final class SaveProfilePopover: NSObject, NSTextFieldDelegate {
         popover.performClose(nil)
     }
 
+    #if DEBUG
     func setGroup(_ group: DisplayProfileGroup, checked: Bool) {
         checkboxes[group]?.state = checked ? .on : .off
         refreshValidation()
@@ -53,14 +54,17 @@ final class SaveProfilePopover: NSObject, NSTextFieldDelegate {
         nameField.stringValue = name
         refreshValidation()
     }
+    #endif
 
     func submit() {
         saveClicked(nil)
     }
 
+    #if DEBUG
     var isShowingDuplicateWarning: Bool {
         !warningLabel.isHidden
     }
+    #endif
 
     private func buildContent(settings: ResolvedBookSettings) -> NSView {
         let root = NSView()

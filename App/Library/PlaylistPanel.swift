@@ -40,7 +40,7 @@ final class PlaylistPanel: NSObject, DockPanel, PlaylistSelectionSource, NSTable
     private let host: LibraryPanelView
     private let header = PlaylistHeader()
     private let availability = LibraryAvailability()
-    private var thumbnails: PlaylistThumbnails?
+    private var thumbnails: RowThumbnailCache?
 
     private(set) var lists: [PlaylistSummary] = []
     /// 已读到的列表的项，按列表顺序；`itemsList` 是它们所属的列表。
@@ -129,7 +129,7 @@ final class PlaylistPanel: NSObject, DockPanel, PlaylistSelectionSource, NSTable
         let services = window?.services
         guard services !== self.services else { return }
         self.services = services
-        thumbnails = services.map { PlaylistThumbnails(pipeline: $0.pipeline, settings: $0.settings) }
+        thumbnails = services.map { RowThumbnailCache(pipeline: $0.pipeline, settings: $0.settings) }
         availability.attach(services)
         observer?.cancel()
         observer = nil
@@ -385,7 +385,7 @@ final class PlaylistPanel: NSObject, DockPanel, PlaylistSelectionSource, NSTable
         guard !thumbnails.failed(identity) else { return }
         let maxPixel = Int(PlaylistCell.thumbSide * (table.window?.backingScaleFactor ?? 2))
         cell.imageTask = Task { [weak cell] in
-            let image = await thumbnails.load(identity, maxPixel: maxPixel)
+            let image = await thumbnails.loadRecordingFailure(identity, maxPixel: maxPixel)
             guard !Task.isCancelled, let cell, cell.identity == identity else { return }
             cell.imageTask = nil
             cell.setImage(image)
@@ -735,45 +735,6 @@ final class PlaylistPanel: NSObject, DockPanel, PlaylistSelectionSource, NSTable
                 self?.showError(error)
                 self?.reloadItems()
             }
-        }
-    }
-}
-
-// MARK: - 缩略图
-
-/// 按身份缓存的缩略图；额度跟随设置里的缩略图内存预算。取不到的记下，不再重试。
-@MainActor
-private final class PlaylistThumbnails {
-    private let pipeline: any ImagePipeline
-    private let cache = NSCache<NSString, Box>()
-    private var failures: Set<String> = []
-
-    private final class Box {
-        let image: CGImage
-        init(_ image: CGImage) { self.image = image }
-    }
-
-    init(pipeline: any ImagePipeline, settings: any SettingsStore) {
-        self.pipeline = pipeline
-        followThumbnailMemoryBudget(cache, settings: settings)
-    }
-
-    func cached(_ identity: ContentIdentity) -> CGImage? {
-        cache.object(forKey: identity.cacheKey as NSString)?.image
-    }
-
-    func failed(_ identity: ContentIdentity) -> Bool { failures.contains(identity.cacheKey) }
-
-    func forgetFailure(_ identity: ContentIdentity) { failures.remove(identity.cacheKey) }
-
-    func load(_ identity: ContentIdentity, maxPixel: Int) async -> CGImage? {
-        do {
-            let image = try await pipeline.thumbnail(for: identity, maxPixel: maxPixel, priority: .visible).image
-            cache.setObject(Box(image), forKey: identity.cacheKey as NSString, cost: image.bytesPerRow * image.height)
-            return image
-        } catch {
-            if !Task.isCancelled, !(error is CancellationError) { failures.insert(identity.cacheKey) }
-            return nil
         }
     }
 }

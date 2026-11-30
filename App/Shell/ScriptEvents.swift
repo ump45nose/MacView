@@ -33,6 +33,7 @@ final class ScriptEvents {
         self.services = services
     }
 
+    #if DEBUG
     func resetDispatchCounts() {
         dispatchCount = 0
         dispatchCounts.removeAll()
@@ -42,6 +43,7 @@ final class ScriptEvents {
         panelDispatchCounts.removeAll()
         payloadBuildCount = 0
     }
+    #endif
 
     /// 首次异步脚本扫描完成后由 `ExtensionCommands` 调用，补发等待中的 `startup` 事件。
     func noteInitialScanCompleted() {

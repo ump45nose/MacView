@@ -19,7 +19,6 @@ final class ViewerHUD: NSView {
     private let total = NSTextField(labelWithString: "")
     private let scaleLabel = NSTextField(labelWithString: "")
     private var thumbnails: [ContentIdentity: Any] = [:]
-    private var renderedKey: [[PageFrameElement]] = []
     private var bookLocation: Location?
     var onZoom: ((Double) -> Void)?
 
@@ -160,7 +159,7 @@ final class ViewerHUD: NSView {
 
     static func title(of mode: ScaleMode) -> String {
         switch mode {
-        case .original: String(localized: "原始尺寸")
+        case .original: String(localized: "实际像素")
         case .fitWindow: String(localized: "适合窗口")
         case .fitWidth: String(localized: "适合宽度")
         case .fitHeight: String(localized: "适合高度")
@@ -197,7 +196,6 @@ private final class FrameCell: NSView {
     private var tasks: [Task<Void, Never>] = []
     private var shown: PageFrame?
     private var targetPage = 0
-    private var widths: [CGFloat] = []
     private var isCurrent = false
     var onClick: ((Int) -> Void)?
     var onThumbnail: ((ContentIdentity, Any) -> Void)?

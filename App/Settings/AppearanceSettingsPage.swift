@@ -141,10 +141,11 @@ struct AppearanceSettingsPage: View {
     private var themeSection: some View {
         SettingsSection(title: String(localized: "主题")) {
             SettingsRow(title: String(localized: "外观")) {
-                AppearanceModeSegments(
+                SettingsSegments(
+                    label: String(localized: "外观"),
                     options: Self.modeOptions,
                     selection: global(model, \.appearance.mode),
-                    identifierPrefix: "appearance.mode"
+                    itemIdentifier: { "appearance.mode.\($0.rawValue)" }
                 )
             }
             SettingsDivider()
@@ -290,10 +291,11 @@ struct AppearanceSettingsPage: View {
     private var windowSection: some View {
         SettingsSection(title: String(localized: "窗口")) {
             SettingsRow(title: String(localized: "标题栏"), detail: titleBarDetail) {
-                AppearanceModeSegments(
+                SettingsSegments(
+                    label: String(localized: "标题栏"),
                     options: Self.titleBarOptions,
                     selection: global(model, \.appearance.window.titleBar),
-                    identifierPrefix: "appearance.titlebar"
+                    itemIdentifier: { "appearance.titlebar.\($0.rawValue)" }
                 )
             }
             SettingsDivider()
@@ -611,35 +613,6 @@ struct AppearanceSettingsPage: View {
             parts.append(String(localized: "浮动 \(floatingCount)"))
         }
         return parts.isEmpty ? String(localized: "全部隐藏") : parts.joined(separator: " · ")
-    }
-}
-
-/// 带可选标识符的分段选择（外观、标题栏）。
-private struct AppearanceModeSegments<Value: Hashable & RawRepresentable>: View where Value.RawValue == String {
-    let options: [(String, Value)]
-    @Binding var selection: Value
-    let identifierPrefix: String
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.1) { option in
-                let isSelected = option.1 == selection
-                Button(option.0) { selection = option.1 }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(Color(nsColor: isSelected ? Theme.text : Theme.text2))
-                    .padding(.horizontal, 10)
-                    .frame(height: 22)
-                    .background(isSelected ? Color(nsColor: Theme.raised) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("\(identifierPrefix).\(option.1.rawValue)")
-            }
-        }
-        .padding(2)
-        .background(Color(nsColor: Theme.well), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: Theme.line), lineWidth: 0.5))
-        .fixedSize()
     }
 }
 
