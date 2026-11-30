@@ -19,12 +19,8 @@ final class SelfTest {
     static let launchKey = "MVSelfTest"
     static let outputKey = "MVSelfTestOutput"
 
-    /// 自检不读不写用户的会话，会话自检除外。
-    static var isRunningExceptSession: Bool {
-        ["MVSelfTest", "MVDockSelfTest", "MVViewerSelfTest", "MVPanelSelfTest", "MVSettingsSelfTest", "MVFileOpsSelfTest", LibrarySelfTest.launchKey, SearchSelfTest.launchKey, EffectsSelfTest.launchKey, InputSelfTest.launchKey, AppearanceSelfTest.launchKey, ScriptSelfTest.launchKey, PluginSelfTest.launchKey].contains {
-            UserDefaults.standard.object(forKey: $0) != nil
-        }
-    }
+    /// 自检不读不写用户的会话，会话自检与数据迁移自检除外。
+    static var isRunningExceptSession: Bool { TestPresentation.disablesSession }
 
     private let app: AppDelegate
     private let log = SelfTestLog()

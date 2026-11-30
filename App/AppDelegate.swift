@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func start() async {
         #if DEBUG
         // 自检和调试接口一律指向隔离目录，不碰用户的配置、缓存和停靠布局；少给一个就直接失败退出。
-        if TestPresentation.isTestInstance || UserDefaults.standard.string(forKey: "MVDataTransferSelfTest") != nil {
+        if TestPresentation.isTestInstance {
             let missing = [Self.supportDirectoryKey, Self.cacheDirectoryKey, DockCoordinator.layoutFileKey].filter { UserDefaults.standard.string(forKey: $0) == nil }
             if !missing.isEmpty {
                 print("FAIL 测试实例缺少隔离目录参数：\(missing.map { "-" + $0 }.joined(separator: " "))")

@@ -7,17 +7,55 @@ import AppKit
 enum TestPresentation {
     static let activateKey = "MVSelfTestActivate"
 
+    @MainActor
+    private struct LaunchSpec {
+        enum Kind { case bool, string, fileOps }
+        let key: String
+        let kind: Kind
+        let disablesSession: Bool
+
+        var isActive: Bool {
+            let defaults = UserDefaults.standard
+            switch kind {
+            case .bool:
+                return defaults.bool(forKey: key)
+            case .string:
+                guard let value = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+                return !value.isEmpty
+            case .fileOps:
+                return FileOpsSelfTest.isRequested
+            }
+        }
+    }
+
+    /// 全部调试与自检启动参数的单一静态注册表：统一隔离目录强制校验与会话开关。
+    private static let launchSpecs: [LaunchSpec] = [
+        LaunchSpec(key: "MVDebugSocket", kind: .string, disablesSession: false),
+        LaunchSpec(key: "MVSessionSelfTest", kind: .string, disablesSession: false),
+        LaunchSpec(key: DataTransferSelfTest.launchKey, kind: .string, disablesSession: false),
+        LaunchSpec(key: DockSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: EffectsSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: InputSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: AppearanceSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: VideoPreviewSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: ScriptSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: PluginSelfTest.launchKey, kind: .string, disablesSession: true),
+        LaunchSpec(key: FileOpsSelfTest.launchKey, kind: .fileOps, disablesSession: true),
+        LaunchSpec(key: SelfTest.launchKey, kind: .bool, disablesSession: true),
+        LaunchSpec(key: "MVViewerSelfTest", kind: .bool, disablesSession: true),
+        LaunchSpec(key: "MVPanelSelfTest", kind: .bool, disablesSession: true),
+        LaunchSpec(key: "MVSettingsSelfTest", kind: .bool, disablesSession: true),
+        LaunchSpec(key: LibrarySelfTest.launchKey, kind: .bool, disablesSession: true),
+        LaunchSpec(key: SearchSelfTest.launchKey, kind: .bool, disablesSession: true),
+    ]
+
     static var isTestInstance: Bool {
-        let defaults = UserDefaults.standard
-        return defaults.string(forKey: "MVDebugSocket") != nil
-            || defaults.string(forKey: "MVSessionSelfTest") != nil
-            || defaults.string(forKey: DockSelfTest.launchKey) != nil
-            || defaults.string(forKey: EffectsSelfTest.launchKey) != nil
-            || defaults.string(forKey: AppearanceSelfTest.launchKey) != nil
-            || defaults.string(forKey: ScriptSelfTest.launchKey) != nil
-            || defaults.string(forKey: PluginSelfTest.launchKey) != nil
-            || FileOpsSelfTest.isRequested
-            || [SelfTest.launchKey, "MVViewerSelfTest", "MVPanelSelfTest", "MVSettingsSelfTest", LibrarySelfTest.launchKey, SearchSelfTest.launchKey].contains { defaults.bool(forKey: $0) }
+        launchSpecs.contains { $0.isActive }
+    }
+
+    /// 除会话自检、数据迁移自检与调试套接字外，其余自检不读写用户会话。
+    static var disablesSession: Bool {
+        launchSpecs.contains { $0.disablesSession && $0.isActive }
     }
 
     /// 自检的临时文件放进本次运行的隔离 support 目录（测试实例启动时已检查必须传 `-MVSupportDirectory`），不落系统临时目录。

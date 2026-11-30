@@ -263,6 +263,43 @@ enum SelfTestSupport {
         view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
     }
 
+    /// 真实事件路径点击按钮：前台焦点窗口经应用事件队列由 `NSApp.sendEvent` 分发；非 key 窗口（后台模式或非激活面板）直接进入按钮跟踪循环，不再全局覆盖 `NSButton.acceptsFirstMouse`。
+    static func clickButton(_ button: NSButton, in window: NSWindow, log: SelfTestLog? = nil) async {
+        TestPresentation.activateIfAllowed()
+        if !window.isKeyWindow, window.canBecomeKey { window.makeKeyAndOrderFront(nil) }
+        if TestPresentation.activationAllowed, window.canBecomeKey, !window.isKeyWindow {
+            _ = await waitUntil(timeout: .seconds(3), interval: .milliseconds(25)) { window.isKeyWindow }
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let point = windowCenter(of: button)
+        let number = nextEventNumber()
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let down = mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: number, timestamp: timestamp)
+        let up = mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: number, timestamp: timestamp + 0.005)
+        if NSApp.isActive, window.isKeyWindow {
+            var dispatched = false
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                MainActor.assumeIsolated {
+                    if event.window === window, event.eventNumber == number { dispatched = true }
+                }
+                return event
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            NSApp.postEvent(down, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+            if let log {
+                await until("按钮点击事件分发", log: log) { dispatched }
+            } else {
+                _ = await waitUntil(timeout: .seconds(3), interval: .milliseconds(25)) { dispatched }
+            }
+        } else {
+            NSApp.postEvent(up, atStart: false)
+            button.mouseDown(with: down)
+            await settle(40)
+        }
+    }
+
     // MARK: - NSView 树与菜单辅助
 
     static func descendants<T: NSView>(of type: T.Type, in root: NSView) -> [T] {

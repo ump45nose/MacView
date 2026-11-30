@@ -789,12 +789,7 @@ final class SearchSelfTest {
     }
 
     private func click(_ button: NSButton, in window: NSWindow) async {
-        window.makeKeyAndOrderFront(nil)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let point = SelfTestSupport.windowCenter(of: button)
-        let number = SelfTestSupport.nextEventNumber()
-        NSApp.postEvent(SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window, eventNumber: number), atStart: false)
-        NSApp.sendEvent(SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window, eventNumber: number))
+        await SelfTestSupport.clickButton(button, in: window, log: log)
         await SelfTestSupport.settle(80)
     }
 

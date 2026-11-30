@@ -29,13 +29,6 @@ final class ScriptSelfTest {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(),
               !mode.isEmpty else { return }
-        let missing = [AppDelegate.supportDirectoryKey, AppDelegate.cacheDirectoryKey, DockCoordinator.layoutFileKey]
-            .filter { UserDefaults.standard.string(forKey: $0) == nil }
-        if !missing.isEmpty {
-            print("FAIL 脚本自检缺少隔离目录参数：\(missing.map { "-" + $0 }.joined(separator: " "))")
-            fflush(stdout)
-            exit(64)
-        }
         let test = ScriptSelfTest(app: app, mode: mode)
         Task { await test.run() }
     }

@@ -23,7 +23,6 @@ final class FileOpsSelfTest {
     private let app: AppDelegate, log = SelfTestLog(), fm = FileManager.default
     private let temporary = TestPresentation.scratchDirectory("fileops")
     private var targetWindow: NSWindow?
-    private var nextEventNumber = 1000
 
     static func prepareStartupRecoveryIfNeeded(supportDirectory: URL) async {
         guard isRequested, !networkModes.contains(mode), recoveryRootURL == nil else { return }
@@ -997,41 +996,9 @@ final class FileOpsSelfTest {
         }
     }
 
-    /// 点击按真实顺序进入应用事件队列，由主循环经 `NSApp.sendEvent` 分发，保持 `NSApp.currentEvent` 与按钮跟踪状态一致。
     private func click(_ button: NSButton, in window: NSWindow) async {
-        if !window.isKeyWindow, window.canBecomeKey { window.makeKeyAndOrderFront(nil) }
-        if TestPresentation.activationAllowed, window.canBecomeKey, !window.isKeyWindow {
-            await until("点击目标窗口成为 key") { window.isKeyWindow }
-        }
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        nextEventNumber += 1
-        let number = nextEventNumber
-        let timestamp = ProcessInfo.processInfo.systemUptime
-        func event(_ type: NSEvent.EventType, offset: TimeInterval) -> NSEvent {
-            NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: timestamp + offset,
-                windowNumber: window.windowNumber, context: nil, eventNumber: number,
-                clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-            )!
-        }
-        var dispatched = false
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            MainActor.assumeIsolated {
-                if event.window === window, event.eventNumber == number { dispatched = true }
-            }
-            return event
-        }
-        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-        NSApp.postEvent(event(.leftMouseDown, offset: 0), atStart: false)
-        NSApp.postEvent(event(.leftMouseUp, offset: 0.005), atStart: false)
-        await until("按钮点击事件分发") { dispatched }
+        await SelfTestSupport.clickButton(button, in: window, log: log)
     }
-}
-
-extension NSButton {
-    open override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// 自检用的放置目标视图：登记接收文件 URL 与文件承诺，把真实拖动会话中的普通文件或 `NSFilePromiseProvider` 写入临时目标目录。
