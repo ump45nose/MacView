@@ -17,6 +17,10 @@ final class SessionSelfTest {
     private let log = SelfTestLog()
     private let books: URL?
     private static let expected = [(name: "one", page: 2), (name: "two", page: 3), (name: "three", page: 4)]
+    private static let syntheticNFSBook = Location(
+        root: .network(scheme: "nfs", host: "nas.example", share: "test-share"),
+        layers: [["g6-album"]]
+    )
 
     static func runIfRequested(app: AppDelegate) {
         guard let phase = UserDefaults.standard.string(forKey: "MVSessionSelfTest") else { return }
@@ -38,6 +42,8 @@ final class SessionSelfTest {
             switch phase {
             case "write": try await write()
             case "verify": await verify()
+            case "network-write": try await networkWrite()
+            case "network-verify": await networkVerify()
             case "history-write": try await historyWrite()
             case "history-verify": try await historyVerify()
             case "missing": await missing()
@@ -211,6 +217,8 @@ final class SessionSelfTest {
         controller.openBook(environment.rootLocation.appending("画集").appending("系列 A").appending("第 2 卷"))
         await until("打开失败") { controller.session.loadError != nil }
         log.check(controller.session.loadError != nil && controller.session.book?.location.name == "第 2 卷", "卷不可用时打开：错误显示，位置保留")
+        let savedInUnavailable = app.sessionSnapshot().windows.flatMap(\.tabs).compactMap(\.book)
+        log.check(savedInUnavailable.contains { $0.name == "第 2 卷" }, "卷不可用时会话快照仍保留该书位置")
         log.check(banner.isHidden, "查看器已显示时不再重复提示条")
         log.snapshot(window, "volume-open-failed")
         environment.setVolumeState(.healthy)
@@ -224,6 +232,44 @@ final class SessionSelfTest {
             try? await Task.sleep(for: .milliseconds(25))
         }
         return false
+    }
+
+    /// 核对网络卷书不会被会话保存跳过，且同标签打开新书会替换原书。
+    private func networkWrite() async throws {
+        guard let books, let first = app.controllers.first, let second = app.newWindow(),
+              let services = app.services else { throw Failure.setup }
+        try makeBook("one"); try makeBook("two")
+        first.open([books.appending(path: "one")])
+        await until("打开 one") { first.session.book?.location.name == "one" && first.session.book?.isEnumerated == true }
+        first.open([books.appending(path: "two")])
+        await until("同标签切换到 two") { first.session.book?.location.name == "two" && first.session.book?.isEnumerated == true }
+        let firstTabBooks = app.sessionSnapshot().windows.flatMap(\.tabs).compactMap(\.book)
+        log.check(firstTabBooks.contains { $0.name == "two" } && !firstTabBooks.contains { $0.name == "one" }, "同标签打开新书会替换原书：\(firstTabBooks)")
+
+        second.openBook(Self.syntheticNFSBook)
+        await until("第二窗口记录 NFS 位置并显示不可用错误") {
+            second.session.book?.location == Self.syntheticNFSBook && second.session.loadError != nil
+        }
+        await app.flushSessionStore()
+        let saved = try Data(contentsOf: app.supportDirectory.appending(path: SessionStore.fileName))
+        let text = String(decoding: saved, as: UTF8.self)
+        log.check(text.contains("test-share") && text.contains("g6-album"), "session.json 写入了网络卷位置")
+        await services.shutdown()
+    }
+
+    private func networkVerify() async {
+        let controllers = app.controllers
+        await until("恢复本地与网络卷两个窗口") {
+            controllers.count == 2
+                && controllers.contains { $0.session.book?.location.name == "two" && $0.session.book?.isEnumerated == true }
+                && controllers.contains { $0.session.book?.location == Self.syntheticNFSBook && $0.session.loadError != nil }
+        }
+        let nfsController = controllers.first { $0.session.book?.location == Self.syntheticNFSBook }
+        let isVolumeUnavailable: Bool = if case .volumeUnavailable? = nfsController?.session.loadError as? IOError { true } else { false }
+        log.check(controllers.count == 2, "网络卷会话恢复两个窗口：\(controllers.count)")
+        log.check(nfsController?.session.book?.location == Self.syntheticNFSBook, "NFS 标签位置完整恢复：\(String(describing: nfsController?.session.book?.location))")
+        log.check(isVolumeUnavailable, "未挂载 NFS 标签显示卷不可用错误：\(String(describing: nfsController?.session.loadError))")
+        await app.services?.shutdown()
     }
 
     /// C2.1 的真实进程重启检查：写入会话并清空历史；另一次启动由 AppDelegate 正常恢复。

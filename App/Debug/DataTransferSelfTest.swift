@@ -323,6 +323,12 @@ final class DataTransferSelfTest {
             tab.session.go(.index(1))
             _ = await waitUntil(timeoutMs: 4000) { tab.session.currentPage == 1 }
         }
+        if let missingTab = app.newTab(beside: first) {
+            missingTab.openBook(missingLoc)
+            _ = await waitUntil(timeoutMs: 6000) {
+                missingTab.session.book?.location == missingLoc && missingTab.session.loadError != nil
+            }
+        }
         first.window?.tabGroup?.selectedWindow = first.window
         first.window?.makeKeyAndOrderFront(nil)
 
@@ -333,6 +339,7 @@ final class DataTransferSelfTest {
             if let page0 = first.session.book?.pages.first { _ = try await library.addItems([page0.entry], to: playlistID) }
             try await library.recordOpened(bookALoc, at: Date())
             try await library.recordOpened(bookBLoc, at: Date())
+            try await library.recordOpened(missingLoc, at: Date())
         }
         try await services.settings.updateGlobal { $0.maxDecodeLongSide = Self.expectedSettingMaxDecode }
         try await services.keyBindings?.update {
@@ -582,11 +589,12 @@ final class DataTransferSelfTest {
         let missingLoc = Location(root: bookALoc.root, layers: [["Users", "nonexistent-macview-origin", "MissingBook"]])
 
         let tabsOK = await waitUntil(timeoutMs: 8000) {
-            app.controllers.count == 2
+            app.controllers.count == 3
                 && app.controllers.contains(where: { $0.session.book?.location.name == "book-a" && $0.session.currentPage == 2 })
                 && app.controllers.contains(where: { $0.session.book?.location.name == "book-b" && $0.session.currentPage == 1 })
+                && app.controllers.contains(where: { $0.session.book?.location == missingLoc && $0.session.loadError != nil })
         }
-        record(tabsOK, "\(label) 窗口、标签与书记忆页码一致")
+        record(tabsOK, "\(label) 窗口、标签（含缺失路径标签）与书记忆页码一致")
 
         if let library = services.library {
             let folderFound = try await library.bookmarks().contains { node in
@@ -597,13 +605,62 @@ final class DataTransferSelfTest {
                 return false
             }
             let playlistOK = try await library.playlists().contains { $0.name == Self.expectedPlaylistName && $0.count >= 1 }
-            let historyOK = try await library.history().contains { $0.book == bookALoc }
+            let historyList = try await library.history()
+            let historyOK = historyList.contains { $0.book == bookALoc } && historyList.contains { $0.book == missingLoc }
             record(folderFound && playlistOK && historyOK, "\(label) 书签(含文件夹)、播放列表与历史一致")
 
             if checkMissingBookmarkDimmed, let checker = services.availability {
                 var status: Availability?
                 for await batch in checker.check([missingLoc]) { if let v = batch[missingLoc] { status = v; break } }
-                record(status == .missing, "\(label) 缺失的本机路径书签保留原样且按规则变灰(\(String(describing: status)))")
+                record(status == .missing, "\(label) 缺失的本机路径可用性为 missing(\(String(describing: status)))")
+
+                let missingTab = app.controllers.first { $0.session.book?.location == missingLoc }
+                let missingTabTexts = missingTab.map { SelfTestSupport.collectTexts(in: $0.viewer, includeButtons: true) } ?? []
+                let missingTabOK = missingTab?.session.loadError != nil
+                    && missingTab?.window?.title == "MissingBook"
+                    && missingTabTexts.contains(String(localized: "重试"))
+                record(missingTabOK, "\(label) 缺失路径的会话标签保留并显示无法打开与重试按钮（title=\(missingTab?.window?.title ?? "nil")）")
+
+                if let ctrl = app.controllers.first(where: { $0.session.book?.location.name == "book-a" }) ?? app.controllers.first,
+                   let dock = app.dock {
+                    ctrl.window?.tabGroup?.selectedWindow = ctrl.window
+                    ctrl.window?.makeKeyAndOrderFront(nil)
+                    let bookmarksID = PanelID("bookmarks")
+                    let historyID = PanelID("history")
+                    var bookmarkDimmedOK = false
+                    if let type = DockPanels.type(bookmarksID) {
+                        if !ctrl.dock.dockLayout.isPanelVisible(bookmarksID) { dock.togglePanel(type, in: ctrl.dock) }
+                        ctrl.dock.perform { $0.selecting(bookmarksID) }
+                        await settle(200)
+                        if let panel = ctrl.dock.panels[bookmarksID] as? BookmarksPanel {
+                            panel.debugExpandAll()
+                            bookmarkDimmedOK = await waitUntil(timeoutMs: 6000) {
+                                panel.debugExpandAll()
+                                let state = panel.debugRowAppearance(for: missingLoc)
+                                return state?.dimmed == true && state?.badgeVisible == true
+                            }
+                        }
+                        dock.togglePanel(type, in: ctrl.dock)
+                    }
+                    record(bookmarkDimmedOK, "\(label) 缺失的本机路径在书签面板中变灰并显示不可用标记")
+
+                    var historyDimmedOK = false
+                    if let type = DockPanels.type(historyID) {
+                        if !ctrl.dock.dockLayout.isPanelVisible(historyID) { dock.togglePanel(type, in: ctrl.dock) }
+                        ctrl.dock.perform { $0.selecting(historyID) }
+                        await settle(200)
+                        if let panel = ctrl.dock.panels[historyID] as? HistoryPanel {
+                            historyDimmedOK = await waitUntil(timeoutMs: 6000) {
+                                let state = panel.debugRowAppearance(for: missingLoc)
+                                return state?.dimmed == true && state?.badgeVisible == true
+                            }
+                        }
+                        dock.togglePanel(type, in: ctrl.dock)
+                    }
+                    record(historyDimmedOK, "\(label) 缺失的本机路径在历史面板中变灰并显示不可用标记")
+                    ctrl.dock.perform { $0.selecting(DockPanels.bookshelf) }
+                    await settle(150)
+                }
             }
         }
 

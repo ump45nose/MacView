@@ -51,6 +51,7 @@ final class SessionStore {
     var onProblem: ((String?) -> Void)?
     private let document: JSONDocumentStore<SessionSnapshot>?
     private var saveTask: Task<Void, Never>?
+    private var writeTask: Task<Void, Never>?
     private var observeTask: Task<Void, Never>?
     private var isBroken = false
     private var lastSaved: SessionSnapshot?
@@ -108,12 +109,20 @@ final class SessionStore {
     }
 
     private func write(_ snapshot: SessionSnapshot) async {
-        guard let document, !isBroken, snapshot != lastSaved else { return }
-        do {
-            try await document.update { $0 = snapshot }
-            lastSaved = snapshot
-        } catch {
-            logger.error("无法保存 session.json：\(String(describing: error), privacy: .public)")
+        while let pending = writeTask {
+            await pending.value
         }
+        guard let document, !isBroken, snapshot != lastSaved else { return }
+        let task = Task { @MainActor [weak self] in
+            do {
+                try await document.update { $0 = snapshot }
+                self?.lastSaved = snapshot
+            } catch {
+                self?.logger.error("无法保存 session.json：\(String(describing: error), privacy: .public)")
+            }
+        }
+        writeTask = task
+        await task.value
+        if writeTask == task { writeTask = nil }
     }
 }

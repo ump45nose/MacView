@@ -62,6 +62,28 @@ final class BookmarksPanel: NSObject, DockPanel, NSOutlineViewDataSource, NSOutl
 
     #if DEBUG
     var debugHostView: LibraryPanelView { host }
+
+    func debugExpandAll() {
+        var expandedAny = false
+        func expand(_ level: [BookmarkItem]) {
+            for item in level where item.isFolder {
+                if !outline.isItemExpanded(item) {
+                    outline.expandItem(item)
+                    expandedAny = true
+                }
+                expand(item.children)
+            }
+        }
+        expand(roots)
+        if expandedAny { availability.visibleChanged() }
+    }
+
+    func debugRowAppearance(for location: Location) -> (dimmed: Bool, badgeVisible: Bool)? {
+        guard let item = items.values.first(where: { $0.location == location }) else { return nil }
+        let row = outline.row(forItem: item)
+        guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? BookmarkCell else { return nil }
+        return (cell.name.alphaValue < 0.9, !cell.badge.isHidden)
+    }
     #endif
 
     private var roots: [BookmarkItem] = []

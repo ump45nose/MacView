@@ -26,6 +26,14 @@ final class HistoryPanel: NSObject, DockPanel, NSTableViewDataSource, NSTableVie
     private let countLabel = NSTextField(labelWithString: "")
     private let availability = LibraryAvailability()
 
+    #if DEBUG
+    func debugRowAppearance(for location: Location) -> (dimmed: Bool, badgeVisible: Bool)? {
+        guard let row = entries.firstIndex(where: { $0.book == location }) else { return nil }
+        guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? HistoryCell else { return nil }
+        return (cell.debugIsDimmed, !cell.badge.isHidden)
+    }
+    #endif
+
     private(set) var entries: [HistoryEntry] = []
     private var playlistNames: [UUID: String] = [:]
     private var limit: Int?
@@ -446,6 +454,10 @@ private final class HistoryCell: NSView {
     let badge = UnavailableBadge()
     private var isDimmed = false
 
+    #if DEBUG
+    var debugIsDimmed: Bool { name.alphaValue < 0.9 && thumb.opacity < 0.9 }
+    #endif
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true
@@ -558,6 +570,7 @@ final class LibraryPanelView: NSView {
     private var banner: LibraryConfirmBanner?
     private let emptyTitle = PassthroughLabel(wrappingLabelWithString: "")
     private let emptyMessage = PassthroughLabel(wrappingLabelWithString: "")
+    private var lastScrollSize = CGSize.zero
     private static let infoHeight: CGFloat = 28
 
     #if DEBUG
@@ -669,7 +682,12 @@ final class LibraryPanelView: NSView {
         infoLine.frame = CGRect(x: 0, y: y + Self.infoHeight - 1, width: bounds.width, height: 1)
         CATransaction.commit()
         y += Self.infoHeight
-        scroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(bounds.height - y, 0))
+        let scrollFrame = CGRect(x: 0, y: y, width: bounds.width, height: max(bounds.height - y, 0))
+        scroll.frame = scrollFrame
+        if scrollFrame.size != lastScrollSize {
+            lastScrollSize = scrollFrame.size
+            if scrollFrame.width > 0, scrollFrame.height > 0 { onScroll?() }
+        }
         let width = max(bounds.width - 40, 0)
         emptyTitle.preferredMaxLayoutWidth = width
         let titleHeight = ceil(emptyTitle.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
