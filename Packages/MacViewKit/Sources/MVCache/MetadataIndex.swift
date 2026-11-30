@@ -117,6 +117,14 @@ public final class MetadataIndex: Sendable {
             )
         }
         guard !keys.isEmpty else { return result }
+        let tagsByKey = try Self.fetchTags(for: keys, in: database)
+        for (key, tags) in tagsByKey {
+            result[key]?.tags = tags
+        }
+        return result
+    }
+
+    static func fetchTags(for keys: [String], in database: Database) throws -> [String: [String]] {
         var tagsByKey: [String: [String]] = [:]
         for chunk in cacheChunks(keys) {
             let tagRows = try Row.fetchCursor(
@@ -130,9 +138,6 @@ public final class MetadataIndex: Sendable {
                 tagsByKey[key, default: []].append(tag)
             }
         }
-        for (key, tags) in tagsByKey {
-            result[key]?.tags = tags
-        }
-        return result
+        return tagsByKey
     }
 }

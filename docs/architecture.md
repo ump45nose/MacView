@@ -431,6 +431,8 @@ public struct Location: Hashable, Sendable, Codable {
     public static func playlist(_ id: UUID) -> Location
     public var playlistID: UUID? { get }
     public var prefixKey: String { get }   // 相等或以 prefix + 分隔符开头，与 hasPrefix 等价
+    public func canonicalJSONData() throws -> Data   // sortedKeys 编码的稳定 JSON 字节
+    public func canonicalJSONKey() throws -> String   // sortedKeys 编码的稳定 UTF-8 JSON 字符串键
 }
 public struct ContentIdentity: Hashable, Sendable, Codable { public var location: Location; public var size: Int64; public var modificationNanos: Int64; public var checksum: UInt32?; public var cacheKey: String { get } }
 public struct PixelSize: Hashable, Sendable, Codable { public var width: Int; public var height: Int }
@@ -470,7 +472,11 @@ public protocol SourceRegistry: Sendable {
     func location(for fileURL: URL) async throws -> Location   // 打开面板与拖放的入口；要查询卷信息，所以是异步的
     func volumeHealth() -> AsyncStream<[VolumeHealth]>
 }
-extension Location.Root { public var mountURL: URL? { get } }   // “连接”按钮交给 NSWorkspace 打开的 smb:// 或 nfs:// URL
+extension Location.Root {
+    public static func network(fileSystem: String, source: String) -> Location.Root?   // 从 statfs 挂载来源解析网络根
+    public func mountPoint() -> String?   // 只读 getfsstat(MNT_NOWAIT) 查询当前网络卷挂载点
+    public var mountURL: URL? { get }     // “连接”按钮交给 NSWorkspace 打开的 smb:// 或 nfs:// URL
+}
 public struct IOConfiguration: Sendable { public var local, network: Channels; public var smallReadLimit: Int; public var deadline: Duration; public var degradeAfterTimeouts: Int; public var probeInterval: Duration; public var helperExecutable: URL?; public init(helperExecutable: URL?) }   // Channels：metadata、bulk 并发与 chunk
 public enum FileIORequestContext { @TaskLocal public static var group: IORequestGroup?; @TaskLocal public static var priority: IOPriority? } // 请求组与打开来源时的优先级；未指定时按可见请求处理
 public final class IOScheduler: Sendable {
@@ -553,7 +559,7 @@ public final class FileOperationService: Sendable {
     public func changes() -> AsyncStream<[FileChange]>
     public func resumeInterruptedTransfers() async -> ResumeReport
     public func recycleBins() async -> [RecycleBin]
-    public func setStepDelay(_ delay: Duration?)   // App 自检用的逐项／分块延迟，nil 恢复正常速度
+    // #if DEBUG: public func setStepDelay(_ delay: Duration?)   // App 自检用的逐项／分块延迟，nil 恢复正常速度
 }
 
 `perform` 的返回结果是本批操作的终态：成功项由 `changes` 表示，跳过项在 `skipped`，失败项在 `failures` 和可用的 `retry` 中；部分成功、全部跳过和取消都不以源文件消失或字节计数判断结束。App 根据该结果登记撤销、显示完成/跳过或失败；文件变更的异步传播仍以 `appliedFileChanges()` 为准。
@@ -698,7 +704,6 @@ public struct PipelineMemorySnapshot: Sendable {
 }
 extension FileImagePipeline {
     public var memory: PipelineMemorySnapshot { get }   // 四块缓存实际字节、基础图在途字节和等额度任务数
-    public var thumbnailMemoryBudget: Int64 { get }
     public var maxDecodeLongSide: Int { get }
     public func setMaxDecodeLongSide(_ value: Int)   // 由 MVServices 在全局设置变化时调用
 }
@@ -828,7 +833,7 @@ public enum DynamicMenuID: String, Codable, Sendable, Hashable, CaseIterable { c
 public indirect enum MenuNode: Codable, Sendable, Hashable { case command(CommandID), submenu(titleKey: String, children: [MenuNode]), dynamic(DynamicMenuID), separator }
 public struct MenuModel: Codable, Sendable, Hashable { public var roots: [MenuNode] }
 public struct ToolbarItemID: RawRepresentable, Codable, Hashable, Sendable { public var rawValue: String; public init(rawValue: String); public init(_ rawValue: String); public init(command: CommandID); public static let flexibleSpace, space, dockLeft, dockRight, bookTitle, viewWaterfallOptions, viewBrowse, viewOptions, windowFullScreen: ToolbarItemID }
-public struct MenuFile: Codable, Sendable, Hashable { public var mainMenu: [MenuNode]?; public var viewerContextMenu: [MenuNode]?; public var toolbar: [ToolbarItemID]?; public init(mainMenu: [MenuNode]? = nil, viewerContextMenu: [MenuNode]? = nil, toolbar: [ToolbarItemID]? = nil); public var resolvedMainMenu: [MenuNode] { get }; public var resolvedViewerContextMenu: [MenuNode] { get }; public var resolvedToolbar: [ToolbarItemID] { get } }   // menus.json（v1）；任一字段为 nil 时取默认
+public struct MenuFile: Codable, Sendable, Hashable { public var mainMenu: [MenuNode]?; public var viewerContextMenu: [MenuNode]?; public var toolbar: [ToolbarItemID]?; public init(mainMenu: [MenuNode]? = nil, viewerContextMenu: [MenuNode]? = nil, toolbar: [ToolbarItemID]? = nil); public var resolvedViewerContextMenu: [MenuNode] { get }; public var resolvedToolbar: [ToolbarItemID] { get } }   // menus.json（v1）；任一字段为 nil 时取默认
 public enum CoreCommands { public static let all: [CommandDescriptor]; public static let defaultMenu: MenuModel; public static let defaultViewerContextMenu: [MenuNode]; public static let defaultToolbar: [ToolbarItemID] }   // 文件、显示、翻页、书、脚本、窗口；标题用中文键与 .main bundle
 extension CommandID {   // 每个默认命令一个常量，rawValue 见 Sources/MVCommands/CoreCommands.swift
     public static let scriptStopAll, scriptRevealFolder, scriptManage: CommandID   // script 分类，无默认键

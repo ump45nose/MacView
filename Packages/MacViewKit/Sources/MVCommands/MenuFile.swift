@@ -58,10 +58,6 @@ public struct MenuFile: Codable, Sendable, Hashable {
         self.toolbar = toolbar
     }
 
-    public var resolvedMainMenu: [MenuNode] {
-        mainMenu ?? CoreCommands.defaultMenu.roots
-    }
-
     public var resolvedViewerContextMenu: [MenuNode] {
         viewerContextMenu ?? CoreCommands.defaultViewerContextMenu
     }

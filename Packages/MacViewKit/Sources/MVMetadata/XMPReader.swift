@@ -225,7 +225,7 @@ public enum XMPReader {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func parseCapturedAt(_ exif: [CFString: Any]) -> Date? {
+    package static func parseCapturedAt(_ exif: [CFString: Any]) -> Date? {
         let text: String
         let offsetKey: CFString
         if let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String {

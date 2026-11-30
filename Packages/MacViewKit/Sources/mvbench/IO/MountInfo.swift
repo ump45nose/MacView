@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import MVFoundation
+import MVIO
 
 /// 路径所在的挂载。
 struct MountInfo: Sendable, Equatable {
@@ -20,11 +22,10 @@ struct MountInfo: Sendable, Equatable {
 
     /// 网络卷的服务器地址；本地卷为 nil。
     var host: String? {
-        switch fileSystem {
-        case "smbfs": SMBShare.parse(source: source)?.server
-        case "nfs": NFSExport.parse(source: source)?.server
-        default: nil
+        guard case let .network(_, host, _) = Location.Root.network(fileSystem: fileSystem, source: source) else {
+            return nil
         }
+        return host
     }
 
     /// 路径相对挂载点的部分，用 `/` 分隔，挂载点本身为空串。
@@ -37,39 +38,33 @@ struct MountInfo: Sendable, Equatable {
     }
 }
 
-/// smbfs 的挂载来源 `//[domain;][user@]server/share`。
+/// smbfs 的挂载来源 `//[domain;][user@]server/share`（复用 Core 解析，另提取供 NetFS 挂载使用的用户名）。
 struct SMBShare: Sendable, Equatable {
     var server: String
     var share: String
     var user: String?
 
     static func parse(source: String) -> SMBShare? {
-        guard source.hasPrefix("//") else { return nil }
-        let rest = source.dropFirst(2)
-        guard let slash = rest.firstIndex(of: "/") else { return nil }
-        let authority = rest[..<slash]
-        let share = String(rest[rest.index(after: slash)...])
-        guard !share.isEmpty else { return nil }
-        var user: String?
-        var server = Substring(authority)
-        if let at = authority.lastIndex(of: "@") {
-            user = String(authority[..<at]).removingPercentEncoding
-            server = authority[authority.index(after: at)...]
+        guard case let .network(_, host, share) = Location.Root.network(fileSystem: "smbfs", source: source) else {
+            return nil
         }
-        return SMBShare(server: String(server), share: share.removingPercentEncoding ?? share, user: user)
+        let authority = source.dropFirst(2).prefix { $0 != "/" }
+        let user = authority.lastIndex(of: "@").flatMap { String(authority[..<$0]).removingPercentEncoding }
+        return SMBShare(server: host, share: share, user: user)
     }
 }
 
-/// NFS 的挂载来源 `server:/export`。
+/// NFS 的挂载来源 `server:/export`（复用 Core 解析）。
 struct NFSExport: Sendable, Equatable {
     var server: String
     var path: String
 
     static func parse(source: String) -> NFSExport? {
-        guard let colon = source.firstIndex(of: ":") else { return nil }
-        let path = source[source.index(after: colon)...]
-        guard path.hasPrefix("/") else { return nil }
-        return NFSExport(server: String(source[..<colon]), path: String(path))
+        guard case let .network(_, host, share) = Location.Root.network(fileSystem: "nfs", source: source),
+              let colon = source.firstIndex(of: ":"),
+              source[source.index(after: colon)...].hasPrefix("/")
+        else { return nil }
+        return NFSExport(server: host, path: "/" + share)
     }
 }
 

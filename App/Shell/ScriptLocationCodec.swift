@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import MVFoundation
 import MVIO
@@ -14,9 +13,7 @@ enum ScriptLocationCodec {
         if let posix = path(for: location) {
             return posix
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(location) {
+        if let data = try? location.canonicalJSONData() {
             return tokenPrefix + encodeBase64URL(data)
         }
         return location.description
@@ -30,7 +27,7 @@ enum ScriptLocationCodec {
         case .local:
             return components.isEmpty ? "/" : "/" + components.joined(separator: "/")
         case .network:
-            guard let mount = mountPoint(for: location.root) else { return nil }
+            guard let mount = location.root.mountPoint() else { return nil }
             let base = mount == "/" ? "" : mount
             return components.isEmpty && !base.isEmpty ? base : base + "/" + components.joined(separator: "/")
         case .plugin:
@@ -92,58 +89,5 @@ enum ScriptLocationCodec {
         default: return nil
         }
         return Data(base64Encoded: base64)
-    }
-
-    // MARK: - 网络卷挂载点
-
-    private static func mountPoint(for root: Location.Root) -> String? {
-        guard case .network = root else { return nil }
-        let count = getfsstat(nil, 0, MNT_NOWAIT)
-        guard count > 0 else { return nil }
-        var buffer = Array(repeating: Darwin.statfs(), count: Int(count) + 8)
-        let filled = buffer.withUnsafeMutableBufferPointer { pointer in
-            getfsstat(pointer.baseAddress, Int32(pointer.count * MemoryLayout<Darwin.statfs>.stride), MNT_NOWAIT)
-        }
-        guard filled > 0 else { return nil }
-        for entry in buffer.prefix(Int(filled)) {
-            var info = entry
-            let fileSystem = withUnsafeBytes(of: &info.f_fstypename) {
-                String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
-            }
-            let source = withUnsafeBytes(of: &info.f_mntfromname) {
-                String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
-            }
-            if networkRoot(fileSystem: fileSystem, source: source) == root {
-                return withUnsafeBytes(of: &info.f_mntonname) {
-                    String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
-                }
-            }
-        }
-        return nil
-    }
-
-    /// 与 `MVIO/Volumes.swift` 保持一致的网络根解析规则。
-    private static func networkRoot(fileSystem: String, source: String) -> Location.Root? {
-        switch fileSystem {
-        case "smbfs":
-            guard source.hasPrefix("//") else { return nil }
-            let rest = source.dropFirst(2)
-            guard let slash = rest.firstIndex(of: "/") else { return nil }
-            var server = rest[..<slash]
-            if let at = server.lastIndex(of: "@") {
-                server = server[server.index(after: at)...]
-            }
-            let share = String(rest[rest.index(after: slash)...])
-            guard !server.isEmpty, !share.isEmpty else { return nil }
-            return .network(scheme: "smb", host: String(server).lowercased(), share: share.removingPercentEncoding ?? share)
-        case "nfs":
-            guard let colon = source.firstIndex(of: ":") else { return nil }
-            let host = String(source[..<colon]).lowercased()
-            let path = String(source[source.index(after: colon)...].drop { $0 == "/" })
-            guard !host.isEmpty else { return nil }
-            return .network(scheme: "nfs", host: host, share: path)
-        default:
-            return nil
-        }
     }
 }

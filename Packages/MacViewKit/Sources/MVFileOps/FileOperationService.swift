@@ -38,11 +38,13 @@ public final class FileOperationService: Sendable {
     private let pendingMetadataCleanup = Mutex<[Location: Location]>([:])
     private let pendingMetadataRetry = Mutex<Set<Location>>([])
     private let observers = Mutex<[UUID: AsyncStream<[FileChange]>.Continuation]>([:])
+    #if DEBUG
     private let stepDelay = Mutex<Duration?>(nil)
 
     public func setStepDelay(_ delay: Duration?) {
         stepDelay.withLock { $0 = delay }
     }
+    #endif
 
     public convenience init(fileSystem: FileSystemProvider, journalURL: URL) throws {
         try self.init(fileSystem: fileSystem, journalURL: journalURL, isNetwork: { try fileSystem.isNetworkVolume($0) }, volumeRoot: { try fileSystem.volumeRoot(of: $0) }, networkRoots: { fileSystem.mountedNetworkRoots() }, trash: { try await fileSystem.moveToTrash($0) })
@@ -395,7 +397,9 @@ public final class FileOperationService: Sendable {
                 outcome.changes.append(change)
                 if let inverse { outcome.inverses.append(inverse) } else { outcome.irreversible = true }
                 context.complete(size)
+                #if DEBUG
                 if let delay = stepDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
+                #endif
             } catch is Skipped { context.discard(measuredSize); outcome.skipped.append(location) }
             catch let collision as TemporaryCollision { context.discard(measuredSize); outcome.failures.append(FileFailure(location: location, error: collision.error)) }
             catch { context.discard(measuredSize); outcome.failures.append(FileFailure(location: location, error: error)) }
@@ -614,7 +618,9 @@ public final class FileOperationService: Sendable {
                 try await fileSystem.write(output, at: offset, to: target, priority: .background)
                 offset += Int64(data.count)
                 progress?(Int64(data.count))
+                #if DEBUG
                 if let delay = stepDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
+                #endif
             }
             try await fileSystem.finishFile(at: target, modificationNanos: entry.identity.modificationNanos)
             let written = try await fileSystem.itemWithoutFollowingLinks(at: target)
@@ -813,7 +819,9 @@ public final class FileOperationService: Sendable {
                 try await fileSystem.write(output, at: writeOffset, to: temp, priority: .background)
                 writeOffset = end
                 progress?(Int64(output.count))
+                #if DEBUG
                 if let delay = stepDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
+                #endif
             }
             try await fileSystem.finishFile(at: temp, modificationNanos: nil)
 

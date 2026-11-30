@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MVFoundation
+import MVMedia
 import MVTestSupport
 
 /// 核对夹具与清单是否一致：图片用 ImageIO，视频用 AVFoundation，压缩包用系统的 bsdtar 和 gzip 解出后比对，
@@ -44,13 +45,13 @@ enum FixtureVerifier {
             issues.check("渐进", jfif?[kCGImagePropertyJFIFIsProgressive] as? Bool ?? false, progressive)
         }
         if let delays = facts.frameDelays {
-            let actual = (0..<count).map { frameDelay(source, at: $0) }
+            let actual = (0..<count).map { FrameTiming.delay(source, at: $0) }
             if actual.count != delays.count || zip(actual, delays).contains(where: { abs($0 - $1) > 0.0005 }) {
                 issues.add("帧时长为 \(actual)，应为 \(delays)")
             }
         }
         if let loopCount = facts.loopCount {
-            issues.check("循环次数", self.loopCount(source), loopCount)
+            issues.check("循环次数", FrameTiming.loopCount(source), loopCount)
         }
         if let colorModel = facts.colorModel {
             issues.check("颜色模型", properties[kCGImagePropertyColorModel] as? String, colorModel)
@@ -68,36 +69,6 @@ enum FixtureVerifier {
             issues.list += try quadrantIssues(source, size: facts.pixelSize, expected: quadrants)
         }
         return issues.list
-    }
-
-    private static func frameDelay(_ source: CGImageSource, at index: Int) -> Double {
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
-        let keys: [(CFString, CFString, CFString)] = [
-            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
-            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
-            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
-        ]
-        for (container, unclamped, clamped) in keys {
-            if let values = properties[container] as? [CFString: Any], let delay = (values[unclamped] ?? values[clamped]) as? Double {
-                return delay
-            }
-        }
-        return 0
-    }
-
-    private static func loopCount(_ source: CGImageSource) -> Int? {
-        let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any] ?? [:]
-        let keys: [(CFString, CFString)] = [
-            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount),
-            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGLoopCount),
-            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPLoopCount),
-        ]
-        for (container, key) in keys {
-            if let values = properties[container] as? [CFString: Any], let count = values[key] as? Int {
-                return count
-            }
-        }
-        return nil
     }
 
     /// 按方向解码后，取四个象限中心的颜色，每个分量允许 48 的误差（JPEG 有损）。

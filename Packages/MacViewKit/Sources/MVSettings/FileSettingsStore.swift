@@ -147,15 +147,12 @@ public final class FileSettingsStore: SettingsStore {
                         let changed = updated.filter { original[$0.key] != $0.value }
                         guard !removed.isEmpty || !changed.isEmpty else { return }
                         let encoder = JSONEncoder()
-                        encoder.outputFormatting = .sortedKeys
                         try database.write { database in
                             for book in removed {
-                                let key = String(decoding: try encoder.encode(book), as: UTF8.self)
-                                try database.execute(sql: "DELETE FROM book_memory WHERE location = ?", arguments: [key])
+                                try database.execute(sql: "DELETE FROM book_memory WHERE location = ?", arguments: [try book.canonicalJSONKey()])
                             }
                             for (book, memory) in changed {
-                                let key = String(decoding: try encoder.encode(book), as: UTF8.self)
-                                try database.execute(sql: "INSERT INTO book_memory (location, memory) VALUES (?, ?) ON CONFLICT(location) DO UPDATE SET memory = excluded.memory", arguments: [key, try encoder.encode(memory)])
+                                try database.execute(sql: "INSERT INTO book_memory (location, memory) VALUES (?, ?) ON CONFLICT(location) DO UPDATE SET memory = excluded.memory", arguments: [try book.canonicalJSONKey(), try encoder.encode(memory)])
                             }
                         }
                         current.memories = updated
@@ -231,9 +228,8 @@ public final class FileSettingsStore: SettingsStore {
         guard !pending.isEmpty else { return }
         do {
             let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
             let rows = try pending.map { book, memory in
-                (String(decoding: try encoder.encode(book), as: UTF8.self), try encoder.encode(memory))
+                (try book.canonicalJSONKey(), try encoder.encode(memory))
             }
             try database.write { database in
                 for (location, memory) in rows {

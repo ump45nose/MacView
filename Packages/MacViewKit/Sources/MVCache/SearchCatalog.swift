@@ -193,19 +193,7 @@ public final class SearchCatalog: Sendable {
             }
 
             let cacheKeys = Array(Set(matched.map(\.cacheKey)))
-            var tagsByKey: [String: [String]] = [:]
-            for chunk in cacheChunks(cacheKeys) {
-                let tagRows = try Row.fetchCursor(
-                    database,
-                    sql: "SELECT key, tag FROM metadata_tags WHERE key IN (\(cachePlaceholders(chunk.count))) ORDER BY tag",
-                    arguments: StatementArguments(Array(chunk))
-                )
-                while let row = try tagRows.next() {
-                    let key: String = row[0]
-                    let tag: String = row[1]
-                    tagsByKey[key, default: []].append(tag)
-                }
-            }
+            let tagsByKey = try MetadataIndex.fetchTags(for: cacheKeys, in: database)
 
             var hits: [SearchHit] = []
             hits.reserveCapacity(matched.count)

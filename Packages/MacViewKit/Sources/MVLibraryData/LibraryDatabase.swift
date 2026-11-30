@@ -59,6 +59,6 @@ final class LibraryDatabase: Sendable {
     }
 
     static func key(_ location: Location) throws -> String {
-        String(decoding: try encode(location), as: UTF8.self)
+        try location.canonicalJSONKey()
     }
 }

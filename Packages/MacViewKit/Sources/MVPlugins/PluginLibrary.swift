@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import MVFoundation
+import MVScripting
 import Synchronization
 
 public struct PluginInfo: Sendable, Hashable, Identifiable {
@@ -23,9 +25,7 @@ public final class PluginLibrary: Sendable {
         var signatures: [String: String] = [:]
         var scanned = false
         var observers: [UUID: AsyncStream<[PluginInfo]>.Continuation] = [:]
-        var directoryMonitor: (any DispatchSourceFileSystemObject)?
-        var childMonitors: [any DispatchSourceFileSystemObject] = []
-        var generation: UInt64 = 0
+        var watcher: DirectoryWatcher?
     }
 
     public let directory: URL
@@ -34,11 +34,15 @@ public final class PluginLibrary: Sendable {
 
     public init(directory: URL) {
         self.directory = directory
+        let watcher = DirectoryWatcher(queue: queue, debounce: .milliseconds(150)) { [weak self] in
+            self?.scan()
+        }
+        state.withLock { $0.watcher = watcher }
         queue.sync {
             if !FileManager.default.fileExists(atPath: directory.path) {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             }
-            watchRootDirectory()
+            watcher.watchRoot(directory)
         }
         queue.async { [weak self] in
             self?.scan()
@@ -47,8 +51,8 @@ public final class PluginLibrary: Sendable {
 
     deinit {
         state.withLock { state in
-            state.directoryMonitor?.cancel()
-            for monitor in state.childMonitors { monitor.cancel() }
+            state.watcher?.cancel()
+            state.watcher = nil
             for observer in state.observers.values { observer.finish() }
         }
     }
@@ -74,51 +78,6 @@ public final class PluginLibrary: Sendable {
         return stream
     }
 
-    private func watchRootDirectory() {
-        let descriptor = open(directory.path, O_EVTONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return }
-        let monitor = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: [.write, .delete, .rename],
-            queue: queue
-        )
-        monitor.setEventHandler { [weak self] in self?.scheduleScan() }
-        monitor.setCancelHandler { close(descriptor) }
-        state.withLock { $0.directoryMonitor = monitor }
-        monitor.resume()
-    }
-
-    private func watchChildren(_ urls: [URL]) {
-        let monitors: [any DispatchSourceFileSystemObject] = urls.compactMap { url in
-            let descriptor = open(url.path, O_EVTONLY | O_CLOEXEC)
-            guard descriptor >= 0 else { return nil }
-            let monitor = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: descriptor,
-                eventMask: [.write, .delete, .rename, .attrib],
-                queue: queue
-            )
-            monitor.setEventHandler { [weak self] in self?.scheduleScan() }
-            monitor.setCancelHandler { close(descriptor) }
-            monitor.resume()
-            return monitor
-        }
-        state.withLock { state in
-            for monitor in state.childMonitors { monitor.cancel() }
-            state.childMonitors = monitors
-        }
-    }
-
-    private func scheduleScan() {
-        let generation = state.withLock { state -> UInt64 in
-            state.generation &+= 1
-            return state.generation
-        }
-        queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-            guard let self, self.state.withLock({ $0.generation == generation }) else { return }
-            self.scan()
-        }
-    }
-
     private func scan() {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(
@@ -141,7 +100,7 @@ public final class PluginLibrary: Sendable {
                 }
             }
         }
-        watchChildren(watched)
+        state.withLock { $0.watcher }?.watchChildren(watched)
 
         var plugins: [PluginInfo] = []
         var signatures: [String: String] = [:]
@@ -153,7 +112,7 @@ public final class PluginLibrary: Sendable {
         plugins.sort { lhs, rhs in
             let leftName = lhs.manifest?.name ?? lhs.id
             let rightName = rhs.manifest?.name ?? rhs.id
-            let order = leftName.localizedStandardCompare(rightName)
+            let order = NameOrder.compare(leftName, rightName)
             return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
         }
 

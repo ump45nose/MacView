@@ -103,7 +103,6 @@ public final class FileImagePipeline: ImagePipeline {
     /// 解码上限，设置改变时热生效。
     public var maxDecodeLongSide: Int { maxDecode.withLock { $0 } }
     public func setMaxDecodeLongSide(_ value: Int) { maxDecode.withLock { $0 = value } }
-    public var thumbnailMemoryBudget: Int64 { caches.thumbnailMemory.budget }
     public var memory: PipelineMemorySnapshot {
         let pending = inFlight.snapshot
         return PipelineMemorySnapshot(rawBytes: caches.raw.totalCost, decodedBytes: caches.decoded.totalCost,

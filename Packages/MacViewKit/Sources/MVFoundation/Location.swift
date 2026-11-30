@@ -107,6 +107,18 @@ extension Location {
         }
         return components.joined(separator: "/")
     }
+
+    /// 以 `sortedKeys` 编码的稳定 JSON 字节，供数据库键与脚本位置标记复用。
+    public func canonicalJSONData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(self)
+    }
+
+    /// 以 `sortedKeys` 编码的稳定 UTF-8 JSON 字符串键。
+    public func canonicalJSONKey() throws -> String {
+        String(decoding: try canonicalJSONData(), as: UTF8.self)
+    }
 }
 
 extension Location: CustomStringConvertible {

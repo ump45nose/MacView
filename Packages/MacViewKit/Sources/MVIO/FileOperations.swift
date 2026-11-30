@@ -23,11 +23,6 @@ enum FileOperationError: Error, Sendable, Equatable {
     case changed
     /// 辅助进程退出或被弃用，请求没有结果。
     case helperLost
-
-    var isNotFound: Bool {
-        if case let .system(_, code) = self { return code == ENOENT || code == ENOTDIR }
-        return false
-    }
 }
 
 /// 一次按范围读取的参数。

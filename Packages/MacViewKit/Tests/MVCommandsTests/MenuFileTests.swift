@@ -37,19 +37,18 @@ func menuFileRoundTrips() throws {
     let encoded = try JSONEncoder().encode(file)
     let decoded = try JSONDecoder().decode(MenuFile.self, from: encoded)
     #expect(decoded == file)
-    #expect(decoded.resolvedMainMenu == file.mainMenu)
+    #expect(decoded.mainMenu == file.mainMenu)
     #expect(decoded.resolvedViewerContextMenu == file.viewerContextMenu)
     #expect(decoded.resolvedToolbar == file.toolbar)
 }
 
-@Test("C1.3 MenuFile 缺省字段（nil）取默认主菜单、默认右键菜单和默认工具栏")
+@Test("C1.3 MenuFile 缺省字段（nil）取默认右键菜单和默认工具栏")
 func menuFileNilFieldsResolveToDefaults() throws {
     let empty = try JSONDecoder().decode(MenuFile.self, from: Data("{}".utf8))
     #expect(empty == MenuFile())
     #expect(empty.mainMenu == nil)
     #expect(empty.viewerContextMenu == nil)
     #expect(empty.toolbar == nil)
-    #expect(empty.resolvedMainMenu == CoreCommands.defaultMenu.roots)
     #expect(empty.resolvedViewerContextMenu == CoreCommands.defaultViewerContextMenu)
     #expect(empty.resolvedToolbar == CoreCommands.defaultToolbar)
 }

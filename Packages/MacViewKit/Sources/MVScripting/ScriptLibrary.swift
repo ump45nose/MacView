@@ -1,6 +1,6 @@
-import Darwin
 import Foundation
 import JavaScriptCore
+import MVFoundation
 import Synchronization
 
 public enum ScriptEventName: String, Sendable, Codable, CaseIterable {
@@ -33,9 +33,7 @@ public final class ScriptLibrary: Sendable {
         var subscribers: [ScriptEventName: [ScriptInfo]] = [:]
         var scanned = false
         var observers: [UUID: AsyncStream<[ScriptInfo]>.Continuation] = [:]
-        var directoryMonitor: (any DispatchSourceFileSystemObject)?
-        var fileMonitors: [any DispatchSourceFileSystemObject] = []
-        var generation: UInt64 = 0
+        var watcher: DirectoryWatcher?
     }
     public let directory: URL
     private let queue = DispatchQueue(label: "MacView.ScriptLibrary")
@@ -47,6 +45,10 @@ public final class ScriptLibrary: Sendable {
 
     init(directory: URL, beforeInitialScan: @escaping @Sendable () -> Void) {
         self.directory = directory
+        let watcher = DirectoryWatcher(queue: queue, debounce: .milliseconds(200)) { [weak self] in
+            self?.scan()
+        }
+        state.withLock { $0.watcher = watcher }
         queue.sync {
             let exists = FileManager.default.fileExists(atPath: directory.path)
             if !exists {
@@ -59,7 +61,7 @@ public final class ScriptLibrary: Sendable {
                     }
                 } catch { /* scripts() remains empty if the directory is unavailable. */ }
             }
-            watchDirectory()
+            watcher.watchRoot(directory)
         }
         queue.async { [weak self] in
             beforeInitialScan()
@@ -69,8 +71,8 @@ public final class ScriptLibrary: Sendable {
 
     deinit {
         state.withLock { state in
-            state.directoryMonitor?.cancel()
-            for monitor in state.fileMonitors { monitor.cancel() }
+            state.watcher?.cancel()
+            state.watcher = nil
             for observer in state.observers.values { observer.finish() }
         }
     }
@@ -100,50 +102,13 @@ public final class ScriptLibrary: Sendable {
         }
     }
 
-    private func watchDirectory() {
-        let descriptor = open(directory.path, O_EVTONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return }
-        let monitor = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename], queue: queue)
-        monitor.setEventHandler { [weak self] in self?.scheduleScan() }
-        monitor.setCancelHandler { close(descriptor) }
-        state.withLock { $0.directoryMonitor = monitor }
-        monitor.resume()
-    }
-
-    private func watchFiles(_ files: [URL]) {
-        let monitors: [any DispatchSourceFileSystemObject] = files.compactMap { file in
-            let descriptor = open(file.path, O_EVTONLY | O_CLOEXEC)
-            guard descriptor >= 0 else { return nil }
-            let monitor = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .attrib], queue: queue)
-            monitor.setEventHandler { [weak self] in self?.scheduleScan() }
-            monitor.setCancelHandler { close(descriptor) }
-            monitor.resume()
-            return monitor
-        }
-        state.withLock { state in
-            for monitor in state.fileMonitors { monitor.cancel() }
-            state.fileMonitors = monitors
-        }
-    }
-
-    private func scheduleScan() {
-        let generation = state.withLock { state in
-            state.generation &+= 1
-            return state.generation
-        }
-        queue.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
-            guard let self, self.state.withLock({ $0.generation == generation }) else { return }
-            self.scan()
-        }
-    }
-
     private func scan() {
         let urls = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [])) ?? [])
             .filter { $0.pathExtension == "js" && ((try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true) }
         // Install file monitors before reading so an in-place edit during a scan is not missed.
-        watchFiles(urls)
+        state.withLock { $0.watcher }?.watchChildren(urls)
         let scripts = urls.map(Self.readScript).sorted {
-            let order = $0.name.localizedStandardCompare($1.name)
+            let order = NameOrder.compare($0.name, $1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
         var subscribers: [ScriptEventName: [ScriptInfo]] = [:]

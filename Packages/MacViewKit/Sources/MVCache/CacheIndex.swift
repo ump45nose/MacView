@@ -163,9 +163,7 @@ func cacheChunks<Element>(_ elements: [Element], size: Int = 500) -> [ArraySlice
 func cachePlaceholders(_ count: Int) -> String { Array(repeating: "?", count: count).joined(separator: ",") }
 
 func encodeLocationKey(_ location: Location) throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    return try encoder.encode(location)
+    try location.canonicalJSONData()
 }
 
 func decodeLocationKey(_ data: Data) throws -> Location {

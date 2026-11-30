@@ -105,6 +105,15 @@ final class VolumeTable: Sendable {
     /// - smbfs：`//[domain;][user@]server/share` → `network(smb, server, share)`。
     /// - nfs：`server:/export/path` → `network(nfs, server, export/path)`。
     static func root(fileSystem: String, source: String) -> Location.Root? {
+        Location.Root.network(fileSystem: fileSystem, source: source)
+    }
+}
+
+extension Location.Root {
+    /// 由挂载来源（statfs 的 `f_fstypename` 与 `f_mntfromname`）解析网络根。
+    /// - smbfs：`//[domain;][user@]server/share` → `network(smb, server, share)`。
+    /// - nfs：`server:/export/path` → `network(nfs, server, export/path)`。
+    public static func network(fileSystem: String, source: String) -> Location.Root? {
         switch fileSystem {
         case "smbfs":
             guard source.hasPrefix("//") else { return nil }
@@ -124,9 +133,13 @@ final class VolumeTable: Sendable {
             return nil
         }
     }
-}
 
-extension Location.Root {
+    /// 查找当前已挂载网络卷的挂载点（只读 `getfsstat(MNT_NOWAIT)`，不阻塞）；未挂载或非网络根时为 `nil`。
+    public func mountPoint() -> String? {
+        guard case .network = self else { return nil }
+        return VolumeTable.load().first { $0.root == self }?.mountPoint
+    }
+
     /// 让系统挂载这个根的 URL，供界面的“连接”按钮交给 NSWorkspace 打开。
     public var mountURL: URL? {
         guard case let .network(scheme, host, share) = self else { return nil }
