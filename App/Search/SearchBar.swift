@@ -13,16 +13,19 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
     var onClearText: (() -> Void)?
     var onCancel: (() -> Void)?
     var onFilterChange: (() -> Void)?
+    var onLayoutChange: (() -> Void)?
     var tagSuggestionsProvider: (() async -> [String])?
 
     private(set) var minimumRating: Int?
     private(set) var selectedTags: [String] = []
     private(set) var selectedKinds: Set<SearchKind> = []
 
+    private let filters: FilterWrapView
     private let bottomLine = CALayer()
     private var cachedTags: [String] = []
 
     override init(frame frameRect: NSRect) {
+        filters = FilterWrapView(buttons: [ratingButton, tagsButton, kindButton])
         super.init(frame: frameRect)
         wantsLayer = true; layer?.addSublayer(bottomLine)
         searchField.controlSize = .small; searchField.font = Theme.font(.panels, size: 12)
@@ -34,13 +37,13 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
         let menuFont = Theme.font(.menus, size: Theme.defaultSize(.menus))
         for button in [ratingButton, tagsButton, kindButton] {
             button.controlSize = .small; button.font = menuFont; button.bezelStyle = .recessed
+            button.lineBreakMode = .byTruncatingTail
             button.showsBorderOnlyWhileMouseInside = false; button.menu?.delegate = self
             if let menu = button.menu { Theme.applyMenuFont(to: menu) }
         }
         rebuildMenus()
         NotificationCenter.default.addObserver(self, selector: #selector(applyFonts), name: Theme.fontsDidChange, object: nil)
 
-        let filters = NSStackView(views: [ratingButton, tagsButton, kindButton]); filters.spacing = 4
         let stack = NSStackView(views: [searchField, filters])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10); stack.translatesAutoresizingMaskIntoConstraints = false
@@ -49,6 +52,7 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             searchField.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20),
+            filters.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20),
         ])
     }
 
@@ -65,7 +69,13 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
             if let menu = button.menu { Theme.applyMenuFont(to: menu) }
         }
         if let menu = searchField.searchMenuTemplate { Theme.applyMenuFont(to: menu) }
+        invalidateFiltersLayout()
+    }
+
+    private func invalidateFiltersLayout() {
+        let heightChanged = filters.invalidateLayout()
         needsLayout = true
+        if heightChanged { onLayoutChange?() }
     }
 
     func focusSearchField() { window?.makeFirstResponder(searchField); searchField.currentEditor()?.selectAll(nil) }
@@ -149,6 +159,7 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
                 item.state = selectedKinds == kinds ? .on : .off; menu.addItem(item)
             }
         }
+        invalidateFiltersLayout()
     }
 
     private func rebuildTagsMenu(_ menu: NSMenu) {
@@ -176,5 +187,88 @@ final class SearchBar: NSView, NSSearchFieldDelegate, NSMenuDelegate {
                 item.state = selectedTags.contains(tag) ? .on : .off; menu.addItem(item)
             }
         }
+    }
+}
+
+/// 筛选按钮自动换行容器：按当前可用宽度排成一行或多行，避免窄停靠区里截断或贴边。
+@MainActor
+private final class FilterWrapView: NSView {
+    private let buttons: [NSPopUpButton]
+    private let horizontalSpacing: CGFloat = 4
+    private let verticalSpacing: CGFloat = 4
+    private var cachedWidth: CGFloat = 0
+    private var cachedHeight: CGFloat = 20
+
+    init(buttons: [NSPopUpButton]) {
+        self.buttons = buttons
+        super.init(frame: .zero)
+        for button in buttons {
+            button.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(button)
+        }
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    nonisolated override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: cachedHeight)
+    }
+
+    @discardableResult
+    func invalidateLayout() -> Bool {
+        for button in buttons { button.invalidateIntrinsicContentSize() }
+        let width = bounds.width > 0 ? bounds.width : cachedWidth
+        let nextHeight = width > 0 ? computeLayout(for: width).height : naturalSingleRowHeight()
+        let changed = abs(nextHeight - cachedHeight) > 0.5
+        cachedHeight = nextHeight
+        if changed { invalidateIntrinsicContentSize() }
+        needsLayout = true
+        return changed
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 0 else { return }
+        let result = computeLayout(for: bounds.width)
+        for (button, frame) in zip(buttons, result.frames) {
+            button.frame = frame
+        }
+        cachedWidth = bounds.width
+        if abs(result.height - cachedHeight) > 0.5 {
+            cachedHeight = result.height
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    private func naturalSingleRowHeight() -> CGFloat {
+        buttons.map { ceil($0.intrinsicContentSize.height) }.max() ?? 20
+    }
+
+    private func computeLayout(for availableWidth: CGFloat) -> (frames: [CGRect], height: CGFloat) {
+        let maxWidth = max(availableWidth, 0)
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for button in buttons {
+            let intrinsic = button.intrinsicContentSize
+            let naturalWidth = ceil(intrinsic.width)
+            let naturalHeight = ceil(intrinsic.height)
+            let width = maxWidth > 0 ? min(naturalWidth, maxWidth) : naturalWidth
+            if x > 0, x + width > maxWidth + 0.5 {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(x: x, y: y, width: width, height: naturalHeight))
+            x += width + horizontalSpacing
+            rowHeight = max(rowHeight, naturalHeight)
+        }
+        return (frames, max(y + rowHeight, 20))
     }
 }

@@ -84,6 +84,7 @@ final class BookshelfPanel: CollectionPanel {
             guard let self else { return }
             searchController.updateFilters(minimumRating: searchBar.minimumRating, tags: searchBar.selectedTags, kinds: searchBar.selectedKinds)
         }
+        searchBar.onLayoutChange = { [weak self] in self?.invalidateHeaderLayout() }
         searchBar.tagSuggestionsProvider = { [weak self] in await self?.searchController.tagSuggestions() ?? [] }
 
         searchController.scopeProvider = { [weak self] in self?.directory }

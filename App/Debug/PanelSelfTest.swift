@@ -44,6 +44,7 @@ final class PanelSelfTest {
             }
             await waitFor { shelfView.items.count == 5 }
             checkLegacySettings()
+            await checkSearchBarLayout(bookshelf: bookshelf)
             await checkStyles(window: window, bookshelf: bookshelf, pageList: pageList, shelfView: shelfView, listView: listView)
             await checkIndependence(bookshelf: bookshelf, pageList: pageList)
             await checkPageSort(controller, pageList: pageList, listView: listView)
@@ -94,6 +95,35 @@ final class PanelSelfTest {
         log.check(made.error == nil, "旧的 {\"style\":\"list\"} 能解码：\(String(describing: made.error))")
         let settings = (made.panel as? CollectionPanel)?.settings
         log.check(settings?.style == .list && settings?.itemExtent == PanelExtent.standard && settings?.sort == nil, "新字段取默认值")
+    }
+
+    /// 检查真实筛选按钮在默认左栏宽度下不被截断、互不重叠且右侧不贴分隔线。
+    private func checkSearchBarLayout(bookshelf: BookshelfPanel) async {
+        bookshelf.view.layoutSubtreeIfNeeded()
+        let bar = bookshelf.searchBar
+        let buttons = [bar.ratingButton, bar.tagsButton, bar.kindButton]
+        var failures: [String] = []
+        let rectsInBar: [CGRect] = buttons.map { button in
+            let rect = button.convert(button.bounds, to: bar)
+            let needed = ceil(button.intrinsicContentSize.width)
+            let title = button.titleOfSelectedItem ?? button.itemTitle(at: 0)
+            if rect.width + 0.5 < needed {
+                failures.append("\(title) 宽度不足(\(String(format: "%.1f", rect.width)) < \(String(format: "%.1f", needed)))")
+            }
+            if rect.minX < 9.5 || rect.maxX > bar.bounds.width - 9.5 {
+                failures.append("\(title) 越过左右留白(minX=\(String(format: "%.1f", rect.minX)), maxX=\(String(format: "%.1f", rect.maxX)), barW=\(String(format: "%.1f", bar.bounds.width)))")
+            }
+            if rect.minY < -0.5 || rect.maxY > bar.bounds.height + 0.5 {
+                failures.append("\(title) 超出搜索栏纵向范围(rect=\(rect), barH=\(String(format: "%.1f", bar.bounds.height)))")
+            }
+            return rect
+        }
+        for i in rectsInBar.indices {
+            for j in (i + 1)..<rectsInBar.count where rectsInBar[i].intersects(rectsInBar[j]) {
+                failures.append("按钮 \(i) 与 \(j) 重叠(\(rectsInBar[i]) vs \(rectsInBar[j]))")
+            }
+        }
+        log.check(failures.isEmpty, "书架筛选栏真实按钮无截断且留足边距（barW=\(Int(bar.bounds.width))，failures=\(failures.joined(separator: "; "))）")
     }
 
     private func checkStyles(window: NSWindow, bookshelf: BookshelfPanel, pageList: PageListPanel, shelfView: CollectionView, listView: CollectionView) async {
