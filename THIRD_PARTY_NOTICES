@@ -14,4 +14,3 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Not distributed with the MacView application:
 - swift-argument-parser (Apache 2.0): used only by mvbench.
-- libsmb2 (LGPL): dynamically loaded by mvbench at runtime when available; not bundled with MacView.

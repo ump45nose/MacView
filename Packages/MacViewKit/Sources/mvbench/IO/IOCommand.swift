@@ -27,27 +27,19 @@ struct IOCommand: AsyncParsableCommand {
 enum Transport: String, Codable, Sendable, ExpressibleByArgument {
     /// 经由系统挂载的路径，走内核的 SMB 或 NFS 客户端。
     case posix
-    /// 用 libsmb2 直连路径所在的 SMB 共享，凭据取自钥匙串。
-    case smb2
     /// 经 MVIO 的调度器；网络卷上的调用在辅助进程中执行。只用于 read。
     case scheduler
 }
 
 /// 读取、小读和枚举共用的访问方式选项。
 struct TransportOptions: ParsableArguments {
-    @Option(help: "访问方式：posix 走系统挂载；smb2 用 libsmb2 直连路径所在的 SMB 共享；scheduler 经 MVIO 的调度器（只用于 read）。")
+    @Option(help: "访问方式：posix 走系统挂载；scheduler 经 MVIO 的调度器（只用于 read）。")
     var transport: Transport = .posix
-
-    @Option(help: "libsmb2 动态库的路径，由 scripts/build-libsmb2.sh 生成。")
-    var libsmb2 = "build/libsmb2/install/lib/libsmb2.dylib"
-
-    @Option(help: "smb2：命令超时的秒数。")
-    var smb2Timeout: Int32 = 30
 }
 
 /// 结果文件共用的选项。
 struct ReportOptions: ParsableArguments {
-    @Option(help: "写进结果的标签，用来区分被测的访问方式，例如 smb、nfs、smb2。")
+    @Option(help: "写进结果的标签，用来区分被测的访问方式，例如 smb、nfs。")
     var label: String
 
     @Option(name: .shortAndLong, help: "JSON 输出文件；省略时输出到标准输出。")
@@ -101,7 +93,7 @@ struct ByteCount: ExpressibleByArgument, Hashable, Sendable {
     }
 }
 
-/// 被测目录里的一个文件。posix 方式下是绝对路径，smb2 方式下是共享内的相对路径。
+/// 被测目录里的一个文件（绝对路径）。
 struct SampleFile: Sendable {
     var path: String
     var size: Int64

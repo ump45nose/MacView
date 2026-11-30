@@ -65,7 +65,6 @@
   |---|---|---|---|
   | swift-argument-parser 1.8.2 | mvbench 的子命令与参数解析 | Apache-2.0 | S0-T1 |
   | GRDB.swift 7.11.1 | MVCache 的 `index.sqlite`、MVSettings 的 `state.sqlite` 与 MVLibraryData 的 `library.sqlite`，各自使用 WAL 数据库 | MIT | S1-T4、S1-T7、S3-T1 |
-  | libsmb2 6.3.1 | mvbench 的 SMB 直连原型（`io --transport smb2`）。由 `scripts/build-libsmb2.sh` 构建成动态库，运行时 dlopen，不链接、不入库 | LGPL-2.1 | S0-T2 |
 
 仓库布局：
 

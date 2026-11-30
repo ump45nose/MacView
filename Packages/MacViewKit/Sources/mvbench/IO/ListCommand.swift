@@ -15,7 +15,7 @@ struct ListCommand: ParsableCommand {
     @Option(name: .customLong("dir"), help: "要列的目录（系统挂载下的路径），可重复；省略时使用本机环境配置。")
     var directories: [String] = []
 
-    @Option(parsing: .upToNextOption, help: "列法：bulk（getattrlistbulk）、readdir（readdir + lstat）；smb2 方式下固定为 smb2。")
+    @Option(parsing: .upToNextOption, help: "列法：bulk（getattrlistbulk）、readdir（readdir + lstat）。")
     var method: [ListMethod] = [.bulk, .readdir]
 
     @Option(name: .customLong("repeat"), help: "每个目录、每种列法重复的次数。")
@@ -27,7 +27,7 @@ struct ListCommand: ParsableCommand {
     func run() throws {
         let directories = try LocalEnvironment.load().sampleDirectories(explicit: directories)
         let backend = try makeBackend(access, noCache: true)
-        let methods = access.transport == .smb2 ? [ListMethod.smb2] : method
+        let methods = method
         var attempts: [String: [ListAttempt]] = [:]
         for round in 1...repetitions {
             for directory in directories {

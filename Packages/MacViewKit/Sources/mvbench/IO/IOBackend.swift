@@ -15,16 +15,12 @@ protocol IOBackend {
     func list(_ directory: String, method: ListMethod, timeout: Double) throws -> ListAttempt
 }
 
-/// 一次读取测量的参数。depth 和 connections 只对 smb2 有效。
+/// 一次读取测量的参数。
 struct ReadShape: Equatable, Sendable {
     /// 同时读的文件数。
     var concurrency: Int
     /// 每次读取的块大小。
     var chunk: Int
-    /// 每个文件同时未完成的读请求数。
-    var depth = 4
-    /// 连接数，不超过 concurrency。
-    var connections = 1
 }
 
 /// 一个文件的读取结果。
@@ -37,7 +33,7 @@ struct FileOutcome: Sendable {
 struct ReadOutcome: Sendable {
     var files: [FileOutcome]
     var seconds: Double
-    /// 实际使用的块大小；smb2 会按服务器允许的上限截断。
+    /// 实际使用的块大小。
     var chunk: Int
 }
 
@@ -53,8 +49,6 @@ enum ListMethod: String, Codable, Sendable, ExpressibleByArgument, CaseIterable 
     case bulk
     /// readdir 列名称，再逐项 lstat。
     case readdir
-    /// libsmb2 的 opendir/readdir，一次 QUERY_DIRECTORY 返回名称和属性。
-    case smb2
 }
 
 /// 一次列目录的结果。
@@ -122,7 +116,6 @@ struct PosixBackend: IOBackend {
         switch method {
         case .bulk: list = PosixFiles.listWithBulk
         case .readdir: list = PosixFiles.listWithReaddir
-        case .smb2: throw ValidationFailure("smb2 列法只能和 --transport smb2 一起用")
         }
         let clock = ContinuousClock()
         let start = clock.now

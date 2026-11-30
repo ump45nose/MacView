@@ -9,7 +9,6 @@ struct ReadCommand: ParsableCommand {
         discussion: """
             默认先用 4 并发预热一轮，让文件进入服务端缓存，再按每种组合读 --passes 轮，各轮内依次跑所有组合。
             --cold 时不预热，每种组合只读一轮，第 i 种组合读第 i 个目录，用来测没读过的文件。
-            smb2 的组合还包括 --depth 与 --connections；连接数超过并发数时按并发数算，重复的组合只跑一次。
             """
     )
 
@@ -36,12 +35,6 @@ struct ReadCommand: ParsableCommand {
 
     @Flag(help: "posix：允许本机缓存数据（默认用 F_NOCACHE 绕过）。")
     var useCache = false
-
-    @Option(parsing: .upToNextOption, help: "smb2：每个文件同时未完成的读请求数，可给多个值。")
-    var depth: [Int] = [4]
-
-    @Option(parsing: .upToNextOption, help: "smb2：连接数，并发的文件平均分到各连接，可给多个值。")
-    var connections: [Int] = [1]
 
     func run() throws {
         let directories = try LocalEnvironment.load().sampleDirectories(explicit: directories)
@@ -77,23 +70,17 @@ struct ReadCommand: ParsableCommand {
 
     /// 各参数的全部组合，按选项给出的顺序排列。
     var shapes: [ReadShape] {
-        let isSMB2 = access.transport == .smb2
         var shapes: [ReadShape] = []
         for concurrency in concurrency {
             for chunk in chunk {
-                for depth in isSMB2 ? depth : [4] {
-                    for connections in isSMB2 ? connections : [1] {
-                        let shape = ReadShape(concurrency: concurrency, chunk: chunk.bytes, depth: depth, connections: min(connections, concurrency))
-                        if !shapes.contains(shape) { shapes.append(shape) }
-                    }
-                }
+                let shape = ReadShape(concurrency: concurrency, chunk: chunk.bytes)
+                if !shapes.contains(shape) { shapes.append(shape) }
             }
         }
         return shapes
     }
 
     private func measure(_ backend: any IOBackend, _ files: [SampleFile], shape: ReadShape, pass: Int, directory: String?) throws -> ReadRun {
-        let isSMB2 = access.transport == .smb2
         let before = NetworkCounters.receivedBytes()
         let outcome = try backend.read(files, shape: shape)
         let received = NetworkCounters.delta(from: before, to: NetworkCounters.receivedBytes())
@@ -102,8 +89,6 @@ struct ReadCommand: ParsableCommand {
         let run = ReadRun(
             concurrency: shape.concurrency,
             chunkBytes: outcome.chunk,
-            depth: isSMB2 ? shape.depth : nil,
-            connections: isSMB2 ? shape.connections : nil,
             pass: pass,
             directory: directory,
             files: outcome.files.count,
@@ -115,10 +100,9 @@ struct ReadCommand: ParsableCommand {
             errors: errorCounts(outcome.files.map(\.error)),
             receivedBytes: received
         )
-        let pipeline = isSMB2 ? " 深度 \(shape.depth) 连接 \(shape.connections)" : ""
         progress(String(
-            format: "%@ 并发 %d 块 %dK%@ 第 %d 轮：%.1f MB/s，%.2f 张/s，错误 %d",
-            report.label, shape.concurrency, outcome.chunk >> 10, pipeline, pass, run.megabytesPerSecond, run.filesPerSecond,
+            format: "%@ 并发 %d 块 %dK 第 %d 轮：%.1f MB/s，%.2f 张/s，错误 %d",
+            report.label, shape.concurrency, outcome.chunk >> 10, pass, run.megabytesPerSecond, run.filesPerSecond,
             run.errors.values.reduce(0, +)
         ))
         return run
@@ -136,10 +120,6 @@ struct ReadResult: Encodable {
 struct ReadRun: Codable, Sendable {
     var concurrency: Int
     var chunkBytes: Int
-    /// smb2：每个文件同时未完成的读请求数。
-    var depth: Int?
-    /// smb2：连接数。
-    var connections: Int?
     /// 第几轮；0 表示预热。
     var pass: Int
     /// 冷读时本轮读的目录。
@@ -161,8 +141,6 @@ func makeBackend(_ options: TransportOptions, noCache: Bool) throws -> any IOBac
     switch options.transport {
     case .posix:
         PosixBackend(noCache: noCache)
-    case .smb2:
-        try SMB2Backend(libraryPath: options.libsmb2, timeout: options.smb2Timeout)
     case .scheduler:
         SchedulerBackend()
     }

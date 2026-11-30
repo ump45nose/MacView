@@ -14,15 +14,16 @@ struct IOArgumentTests {
         #expect(ByteCount(argument: text) == nil)
     }
 
-    @Test func readCombinesPipelineOptionsOnlyForSMB2() throws {
-        let smb2 = try #require(try IOCommand.parseAsRoot(
-            ["read", "--label", "t", "--transport", "smb2", "--dir", "/x", "--concurrency", "1", "4", "--depth", "1", "4", "--connections", "1", "4"]
+    @Test func readCombinesConcurrencyAndChunkOptions() throws {
+        let posix = try #require(try IOCommand.parseAsRoot(
+            ["read", "--label", "t", "--dir", "/x", "--concurrency", "1", "4", "--chunk", "64K", "1M"]
         ) as? ReadCommand)
-        #expect(smb2.shapes.map { [$0.concurrency, $0.depth, $0.connections] } == [
-            [1, 1, 1], [1, 4, 1], [4, 1, 1], [4, 1, 4], [4, 4, 1], [4, 4, 4],
+        #expect(posix.shapes == [
+            ReadShape(concurrency: 1, chunk: 64 << 10),
+            ReadShape(concurrency: 1, chunk: 1 << 20),
+            ReadShape(concurrency: 4, chunk: 64 << 10),
+            ReadShape(concurrency: 4, chunk: 1 << 20),
         ])
-        let posix = try #require(try IOCommand.parseAsRoot(["read", "--label", "t", "--dir", "/x", "--concurrency", "1", "4", "--depth", "1", "16"]) as? ReadCommand)
-        #expect(posix.shapes == [ReadShape(concurrency: 1, chunk: 1 << 20), ReadShape(concurrency: 4, chunk: 1 << 20)])
     }
 
     @Test func networkBenchCommandsAcceptConfigDefaults() throws {
