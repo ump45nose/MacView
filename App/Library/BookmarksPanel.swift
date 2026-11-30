@@ -60,6 +60,10 @@ final class BookmarksPanel: NSObject, DockPanel, NSOutlineViewDataSource, NSOutl
     private let addFolderButton = UnavailableReasonPopover.button(String(localized: "＋ 文件夹"), primary: false)
     private let availability = LibraryAvailability()
 
+    #if DEBUG
+    var debugHostView: LibraryPanelView { host }
+    #endif
+
     private var roots: [BookmarkItem] = []
     private var items: [BookmarkID: BookmarkItem] = [:]
     private var loadError: String?

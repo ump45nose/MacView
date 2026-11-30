@@ -52,6 +52,7 @@ final class PanelSelfTest {
             await checkNavigation(controller, window: window, bookshelf: bookshelf, shelfView: shelfView, listView: listView, shelf: shelf)
             await checkOptionsMenu(controller, bookshelf: bookshelf)
             await checkFloating(controller, dock: dock, shelf: shelf)
+            await checkFloatingBookmarksEmptyState(controller, dock: dock)
         } catch {
             log.check(false, "面板自检失败：\(error)")
         }
@@ -315,6 +316,55 @@ final class PanelSelfTest {
         log.check(first.session.currentPage == 1, "浮动面板的点击作用于活动窗口")
         second.window?.close()
         dock.dockFloating(DockPanels.pageList)
+        await settle()
+    }
+
+    /// 书签面板浮动且为空时，空状态标题与提示在典型宽度及最小宽度下完整换行不截断。
+    private func checkFloatingBookmarksEmptyState(_ controller: ReaderWindowController, dock: DockCoordinator) async {
+        let bookmarksID = PanelID("bookmarks")
+        guard let type = DockPanels.type(bookmarksID) else {
+            log.check(false, "找不到书签面板类型")
+            return
+        }
+        dock.togglePanel(type, in: controller.dock)
+        await settle()
+        dock.float(bookmarksID, from: controller.dock, at: nil)
+        await settle()
+        guard let floatingWindow = dock.floatingWindows[bookmarksID],
+              let panel = floatingWindow.panel as? BookmarksPanel else {
+            log.check(false, "书签面板未能浮动")
+            return
+        }
+        let host = panel.debugHostView
+        let titleLabel = host.debugEmptyTitle
+        let messageLabel = host.debugEmptyMessage
+        await waitFor { !titleLabel.isHidden && !messageLabel.isHidden && !messageLabel.stringValue.isEmpty }
+        var failures: [String] = []
+        for width in [CGFloat(260), CGFloat(240), floatingWindow.minSize.width] {
+            var frame = floatingWindow.frame
+            frame.size = NSSize(width: width, height: 320)
+            floatingWindow.setFrame(frame, display: true)
+            floatingWindow.contentView?.layoutSubtreeIfNeeded()
+            await settle()
+            for (name, label) in [("title", titleLabel), ("message", messageLabel)] {
+                let needed = ceil(label.sizeThatFits(NSSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height)
+                if label.isHidden || label.stringValue.isEmpty {
+                    failures.append("w=\(Int(width)) \(name) 不可见")
+                }
+                if label.frame.height + 0.5 < needed {
+                    failures.append("w=\(Int(width)) \(name) 高度不足(\(String(format: "%.1f", label.frame.height)) < \(String(format: "%.1f", needed)))")
+                }
+                if label.frame.minX < 19.5 || label.frame.maxX > host.bounds.width - 19.5 {
+                    failures.append("w=\(Int(width)) \(name) 横向越界(\(label.frame), hostW=\(host.bounds.width))")
+                }
+            }
+            if width == 260 {
+                log.snapshot(floatingWindow, "floating-bookmarks-empty")
+            }
+        }
+        log.check(failures.isEmpty, "浮动空书签面板提示完整换行无截断（failures=\(failures.joined(separator: "; "))）")
+        dock.dockFloating(bookmarksID)
+        dock.togglePanel(type, in: controller.dock)
         await settle()
     }
 

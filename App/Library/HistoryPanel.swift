@@ -556,9 +556,14 @@ final class LibraryPanelView: NSView {
     private var infoAccessory: NSView?
     private let infoLine = CALayer()
     private var banner: LibraryConfirmBanner?
-    private let emptyTitle = PassthroughLabel(labelWithString: "")
+    private let emptyTitle = PassthroughLabel(wrappingLabelWithString: "")
     private let emptyMessage = PassthroughLabel(wrappingLabelWithString: "")
     private static let infoHeight: CGFloat = 28
+
+    #if DEBUG
+    var debugEmptyTitle: NSTextField { emptyTitle }
+    var debugEmptyMessage: NSTextField { emptyMessage }
+    #endif
 
     init(document: NSView) {
         super.init(frame: .zero)
@@ -666,9 +671,12 @@ final class LibraryPanelView: NSView {
         y += Self.infoHeight
         scroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: max(bounds.height - y, 0))
         let width = max(bounds.width - 40, 0)
-        emptyTitle.frame = CGRect(x: 20, y: y + 40, width: width, height: 22)
+        emptyTitle.preferredMaxLayoutWidth = width
+        let titleHeight = ceil(emptyTitle.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+        emptyTitle.frame = CGRect(x: 20, y: y + 40, width: width, height: max(titleHeight, 22))
         emptyMessage.preferredMaxLayoutWidth = width
-        emptyMessage.frame = CGRect(x: 20, y: emptyTitle.frame.maxY + 6, width: width, height: emptyMessage.fittingSize.height)
+        let messageHeight = ceil(emptyMessage.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+        emptyMessage.frame = CGRect(x: 20, y: emptyTitle.frame.maxY + 6, width: width, height: messageHeight)
     }
 }
 
