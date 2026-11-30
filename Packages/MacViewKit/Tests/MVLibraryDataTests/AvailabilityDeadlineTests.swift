@@ -236,21 +236,22 @@ extension LibraryDataTests.AvailabilityDeadlineTests {
         await consumer.value
     }
 
-    @Test("C1.24：缓存和来源都阻塞时仍按真实十秒期限结束，来源收到取消")
+    @Test("C1.24：缓存和来源都阻塞时按期限结束，来源收到取消，生产默认仍为十秒")
     func c124BlockedCacheAndSourceRespectTenSecondDeadline() async throws {
         let fixture = try DeadlineFixture()
         let container = Location(root: .local, layers: [["timeout"]])
         let target = container.appending("page.jpg")
         try await fixture.blockCache(of: container)
         let source = DeadlineSource()
-        let checker = AvailabilityChecker(sources: source, directories: fixture.directories, store: fixture.store)
+        #expect(AvailabilityChecker(sources: source, directories: fixture.directories, store: fixture.store).deadline == .seconds(10))
+        let checker = AvailabilityChecker(sources: source, directories: fixture.directories, store: fixture.store, deadline: .milliseconds(100))
         let trace = DeadlineTrace(), start = ContinuousClock.now
         let consumer = trace.consume(checker.check([target]))
         defer { consumer.cancel(); fixture.gate.open() }
         #expect(await deadlineUntil { fixture.gate.entered && source.requested(container) })
-        #expect(await deadlineUntil(timeout: .seconds(11)) { trace.ended })
+        #expect(await deadlineUntil(timeout: .seconds(2)) { trace.ended })
         let elapsed = ContinuousClock.now - start
-        #expect(elapsed >= .seconds(10) && elapsed < .seconds(12))
+        #expect(elapsed >= .milliseconds(100) && elapsed < .seconds(2))
         #expect(trace.results(for: target) == [.volumeUnavailable(container.root)])
         #expect(await deadlineUntil { source.cancelled(container) })
         #expect(!fixture.gate.returned)

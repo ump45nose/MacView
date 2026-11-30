@@ -51,7 +51,7 @@
 | MVSearch | 目录树递归建立搜索索引与增量元数据探测（FolderIndexer） | MVFoundation、MVIO、MVMedia、MVCache |
 | MVServices | 组合根：创建并连接各服务，按位置分派加载器，记录历史与迁移资料库，负责启动、退出和内存压力处理 | 以上全部 |
 | MVTestSupport | Mock、内存资料库与夹具清单（`Fixtures/manifest.json`）的读取。App 的 Debug 构建可以用启动参数 `-MVMockServices YES` 切换到 Mock | 契约 |
-| mvbench | 基准测试与夹具生成的命令行工具；`library seed-playlist` 准备列表夹具，`fileops` 覆盖文件操作网络验收，`search seed/query` 覆盖搜索索引基准 | 现有 Core 模块及 MVFileOps、MVLibraryData |
+| mvbench | 基准测试与夹具生成的命令行工具；`library seed-playlist/bench` 准备列表夹具与测列表延迟，`services` 测组合根启动延迟，`display-prefetch` 测预解码 L1 命中延迟，`fileops` 覆盖文件操作网络验收，`search seed/query` 覆盖搜索索引基准 | 现有 Core 模块及 MVFileOps、MVLibraryData、MVReading、MVServices |
 | MVLayout | App 侧的纯计算：画布的四种布局与锚点、停靠布局及其变换。App 没有测试目标，放进包里才能用 `make test` 测 | MVFoundation、MVSettings |
 | App（`MacView` target） | 窗口与标签页、停靠面板、集合视图、查看器、输入、菜单、设置界面、本地化 | MVServices 等 |
 

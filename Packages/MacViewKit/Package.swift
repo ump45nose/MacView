@@ -68,7 +68,10 @@ let package = Package(
                 "MVCache",
                 "MVPipeline",
                 "MVArchive",
+                "MVSettings",
+                "MVReading",
                 "MVLibraryData",
+                "MVServices",
                 "MVTestSupport",
             ]
         ),

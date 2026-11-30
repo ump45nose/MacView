@@ -8,11 +8,17 @@ public final class AvailabilityChecker: Sendable {
     private let sources: any SourceRegistry
     private let directories: DirectoryCache?
     private let store: any LibraryStore
+    let deadline: Duration
 
-    public init(sources: any SourceRegistry, directories: DirectoryCache?, store: any LibraryStore) {
+    public convenience init(sources: any SourceRegistry, directories: DirectoryCache?, store: any LibraryStore) {
+        self.init(sources: sources, directories: directories, store: store, deadline: .seconds(10))
+    }
+
+    init(sources: any SourceRegistry, directories: DirectoryCache?, store: any LibraryStore, deadline: Duration) {
         self.sources = sources
         self.directories = directories
         self.store = store
+        self.deadline = deadline
     }
 
     public func check(_ locations: [Location]) -> AsyncStream<[Location: Availability]> {
@@ -49,7 +55,7 @@ public final class AvailabilityChecker: Sendable {
                             }
                             defer { results.finish(); cached.cancel() }
                             do {
-                                let entries = try await libraryWithDeadline(.seconds(10)) {
+                                let entries = try await libraryWithDeadline(self.deadline) {
                                     // 检查器只借用缓存提前报结果；目录写回由加载器和文件变更链负责。
                                     try await libraryChildren(of: container, provider: provider, directories: nil, priority: .background)
                                 }

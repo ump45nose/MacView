@@ -11,7 +11,7 @@ import Testing
 @testable import MVReading
 
 struct DisplayPrefetchTests {
-    @Test("分页预解码后下一页帧命中 L1，100 次里第 95 次不超过 8ms")
+    @Test("分页预解码后下一页帧命中 L1 且不产生额外 I/O")
     func prefetchedDisplayHitsMemoryCache() async throws {
         let fixture = try ReadingFixture()
         let registry = CountingRegistry(base: fixture.registry)
@@ -28,11 +28,8 @@ struct DisplayPrefetchTests {
             configuration: PipelineConfiguration(thumbnailLongSide: 128, browseBounds: PixelSize(width: 320, height: 480))
         )
         do {
-            let samples = try await samples(fixture: fixture, registry: registry, caches: caches, pipeline: pipeline)
-            #expect(samples.count == 100)
-            guard samples.count == 100 else { return }
-            let sorted = samples.sorted()
-            #expect(sorted[94] <= .milliseconds(8), "P95 \(sorted[94])，最大 \(sorted[sorted.count - 1])")
+            let count = try await verifyPrefetchedHits(fixture: fixture, registry: registry, caches: caches, pipeline: pipeline)
+            #expect(count == 100)
         } catch {
             await pipeline.shutdown()
             fixture.registry.scheduler.shutdown()
@@ -42,9 +39,9 @@ struct DisplayPrefetchTests {
         fixture.registry.scheduler.shutdown()
     }
 
-    private func samples(
+    private func verifyPrefetchedHits(
         fixture: ReadingFixture, registry: CountingRegistry, caches: PipelineCaches, pipeline: FileImagePipeline
-    ) async throws -> [Duration] {
+    ) async throws -> Int {
         let names = (0..<102).map { String(format: "%03d.png", $0) }
         let directory = try fixture.pageDirectory("spread", names: names)
         var bookSettings = ResolvedBookSettings.default
@@ -80,8 +77,7 @@ struct DisplayPrefetchTests {
         #expect(probe.pages.map(\.pixelSize) == [PixelSize(width: 40, height: 40)])
         #expect(probe.size == PixelSize(width: 40, height: 40))
         await session.viewportChanged(viewport, backingScale: 1)
-        var samples: [Duration] = []
-        samples.reserveCapacity(100)
+        var verified = 0
         for index in 0..<100 {
             await session.go(.index(index))
             let current = await session.currentFrame
@@ -98,21 +94,20 @@ struct DisplayPrefetchTests {
             let hit = try await Task.detached {
                 let opens = registry.opens(for: identity)
                 let reads = registry.reads(for: identity)
-                let started = ContinuousClock.now
-                var elapsed: Duration?
+                var deliveredExact = false
                 for try await image in pipeline.image(for: identity, target: target, allowOriginal: false, priority: .visible) {
-                    if elapsed == nil, image.quality >= .exact { elapsed = ContinuousClock.now - started }
+                    if image.quality >= .exact { deliveredExact = true }
                 }
-                guard let elapsed else { throw DisplayPrefetchTimeout(page: index, key: key) }
-                return Hit(elapsed: elapsed, opened: registry.opens(for: identity) - opens, read: registry.reads(for: identity) - reads)
+                guard deliveredExact else { throw DisplayPrefetchTimeout(page: index, key: key) }
+                return Hit(opened: registry.opens(for: identity) - opens, read: registry.reads(for: identity) - reads)
             }.value
             #expect(caches.decoded.value(for: key) != nil)
             #expect(caches.preload.value(for: key) == nil)
             #expect(hit.opened == 0, "第 \(index) 页 image(for:) 增加了 \(hit.opened) 次 open")
             #expect(hit.read == 0, "第 \(index) 页 image(for:) 增加了 \(hit.read) 次 read")
-            samples.append(hit.elapsed)
+            verified += 1
         }
-        return samples
+        return verified
     }
 
     private func waitUntilCached(_ cache: MemoryCache<String, RenderedImage>, key: String, page: Int) async throws {
@@ -127,7 +122,6 @@ struct DisplayPrefetchTests {
 }
 
 private struct Hit: Sendable {
-    var elapsed: Duration
     var opened: Int
     var read: Int
 }

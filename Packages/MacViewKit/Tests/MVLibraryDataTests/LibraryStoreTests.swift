@@ -274,19 +274,9 @@ extension LibraryDataTests.LibraryStoreTests {
         let playlist = try await store.createPlaylist(named: "3000")
         let entries = (0..<3000).map { page(String(format: "%04d.jpg", $0)) }
         _ = try await store.addItems(entries, to: playlist)
-        let clock = ContinuousClock()
-        let readStart = clock.now
         let loaded = try await store.items(of: playlist)
-        let read = readStart.duration(to: clock.now)
         #expect(loaded == entries)
-        let moveStart = clock.now
         try await store.moveItems(Array(entries.prefix(100)).map(\.location), in: playlist, to: 2900)
-        let move = moveStart.duration(to: clock.now)
         #expect(try await store.items(of: playlist) == Array(entries.dropFirst(100)) + Array(entries.prefix(100)))
-        print("C1.6: 3000项读取=\(read), 移动100项=\(move)")
-        #if !DEBUG
-        #expect(read < .milliseconds(50))
-        #expect(move < .milliseconds(50))
-        #endif
     }
 }
