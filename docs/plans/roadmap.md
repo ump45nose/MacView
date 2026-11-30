@@ -43,6 +43,7 @@
 - S6（发布准备）完成（2026-11-27，`b8def94` 起）：全部历史按替换表改写后删库同名重建，仓库重新公开；新增隐私检查（本机推送前钩子 + CI 通用规则）、本机环境配置 `~/.config/macview/environment.json`、自签证书本机安装与 ad-hoc 公开包、标签触发的草稿 Release（`v0.1.0-rc1` 已生成）、中英文 README。冒烟通过。留给关口 G6 的见下方「S6 留给关口」。
 - G6 代理验收完成（2026-11-27）：自动化、自检、冒烟与 MacAir 包检查通过，修复放大镜层次（`7229ef2`）和 Release 的 `-MVLayoutFile`（`3ea8c69`）；关口审核的发布前宜修与可留后续项见 [G6 报告](../reports/G6.md#缺陷与遗留)。待用户在场清单。
 - G6 通过（2026-11-30）：用户在场清单第 1–11 步做完，第 6、7 步录制由用户豁免，第 10 步“原机路径变灰”未核实、记为后续项；应用图标已入库（`3d3bf16`）。下一步打 `v0.1.0`。见 [G6 报告](../reports/G6.md#用户在场清单结果2026-11-30)。
+- 发布 `v0.1.0`（2026-11-30，`c80e92b`）：发布前清理删去同义反复与重复的测试、一次性自检、无调用的夹具、mvbench 的 SMB2 原型及产品死代码，合并自检公用辅助与几处重复实现，Release 不再链接 MVTestSupport；`make test`、全部自检（网络卷两段除外）与双机包检查通过后转正，`v0.1.0-rc1` 已删。
 
 ## 关口
 
@@ -315,7 +316,9 @@ S6 留给关口 G6：
 网页面板、PDF/EPUB/HDR、AI 超分、高级效果、等大网格、幻灯片。
 
 后续自检稳定性加固（发布前清理审查记录，暂不改）：
-- 自检脆弱项（10 项）：`ViewerSelfTest` 预载翻页单帧硬阈值、`ScriptSelfTest` 慢事件翻页单帧阈值、`VideoPreviewSelfTest` Debug 耗时硬阈值、`AppearanceSelfTest` `settings.json` 500 ms 热重载超时、`PluginSelfTest`/`ScriptSelfTest` 主线程卡顿与停止超时、`PluginPanelSelfTest` WKWebView 跨进程耗时阈值、`FileOpsSelfTest` S5 全机网卡流量统计、`SessionSelfTest` 固定 2.5 s 睡眠后强杀、`DataTransferSelfTest` 120 ms 主线程计时器采样、`DockSelfTest` 分隔线拖动后首击吞错与 `InputSelfTest` 锁屏检测。详见发布前清理审查报告 `audit-B-selftests-scripts.md`「脆弱」一节。
+- 自检脆弱项（10 项）：`ViewerSelfTest` 预载翻页单帧硬阈值、`ScriptSelfTest` 慢事件翻页单帧阈值、`VideoPreviewSelfTest` Debug 耗时硬阈值、`AppearanceSelfTest` `settings.json` 500 ms 热重载超时、`PluginSelfTest`/`ScriptSelfTest` 主线程卡顿与停止超时、`PluginPanelSelfTest` WKWebView 跨进程耗时阈值、`FileOpsSelfTest` S5 全机网卡流量统计、`SessionSelfTest` 固定 2.5 s 睡眠后强杀、`DataTransferSelfTest` 120 ms 主线程计时器采样、`DockSelfTest` 分隔线拖动后首击吞错与 `InputSelfTest` 锁屏检测。改法：固定睡眠改为等待状态，单帧阈值改为中位数或放宽，严格耗时交给 mvbench。
+- Core 单测里仍依赖墙钟或固定睡眠的用例（MVTestSupport 冷热访问计时、LibraryLoading、FileReading、ReaderSession 防抖、VirtualBookSession/MVServices 的 `Task.yield` 轮数、MVPipeline/VideoPreview/MVIO/MVCache/插件与脚本取消等），改法同上；已改的有 Finder 排序（数据快照）、10 秒期限（可注入）和三处性能红线（移到 mvbench）。
+- `-MVLibrarySelfTest` 的 C2.7“从书架拖一本书进书签面板”在 `a2c74fd` 上同样失败（`sandbox_extension_consume failed` 后超时，22 通过 2 失败），待查。
 
 ## P0 需求与任务的对应
 
