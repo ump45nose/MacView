@@ -1,5 +1,10 @@
 # MacView
 
+MacView 是 Mac 上的看图与漫画阅读器。整幅看《神奈川冲浪里》时，富士山藏在浪下。放大同一张图，浪尖的线条、飞沫和纸纹才分开。收起两侧面板，把屏幕留给画。
+
+MacView is an image and comics reader for Mac. Fit Hokusai’s Great Wave to the window and Mount Fuji sits beneath the swell. Zoom in and the lines of the crest separate into spray and paper grain. Fold away the sidebars to give the print the screen.
+
+
 [简体中文](README.zh-CN.md)
 
 MacView is a fast, native macOS image browser inspired by [NeeView](https://github.com/neelabo/NeeView), built with Swift 6 and AppKit. It is made for reading comics, browsing large photo libraries, and viewing folders on a NAS or local drive that mix images and videos.
