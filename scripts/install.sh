@@ -122,6 +122,9 @@ PY
   else
     result=$?
   fi
+  if [ "$result" -eq 0 ]; then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$destination" >/dev/null 2>&1 || true
+  fi
   if [ "$result" -eq 3 ]; then
     trap - EXIT
     echo "保留用于恢复的暂存目录：$scratch" >&2

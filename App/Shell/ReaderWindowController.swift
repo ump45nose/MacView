@@ -233,7 +233,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     private var toolbarSaveTask: Task<Void, Never>?
     private let logger = Logger(category: "window")
     /// 打开时有多个 URL，除第一个外的交给调用方（另开标签页）。
-    var onOpenExtra: (([URL]) -> Void)?
+    var onOpenExtra: (([OpenTarget]) -> Void)?
     var onClose: ((ReaderWindowController) -> Void)?
     /// 窗口、书或布局变了，会话要重新保存。
     var onSessionChange: (() -> Void)?
@@ -673,26 +673,58 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         location.displayBreadcrumb
     }
 
-    /// 打开文件夹或压缩包：经 SourceRegistry 转成 Location 后交给会话；多出的 URL 交给 `onOpenExtra`。
-    func open(_ urls: [URL]) {
-        guard let url = urls.first else { return }
-        if urls.count > 1 {
-            onOpenExtra?(Array(urls.dropFirst()))
+    /// 外部或拖入的 URL 解析为归一化目标：图片/视频走异步 `entry(at:)` 核实，目录和压缩包保持零额外 I/O。
+    static func resolveOpenTargets(
+        _ urls: [URL],
+        using services: CoreServices,
+        onError: (any Error, URL) -> Void
+    ) async -> [OpenTarget] {
+        var entries: [(Location, EntryKind)] = []
+        for url in urls {
+            guard !Task.isCancelled else { return [] }
+            do {
+                let location = try await services.sources.location(for: url)
+                let guessed = EntryKind(fileName: location.name)
+                let kind: EntryKind
+                if guessed == .image || guessed == .video {
+                    kind = try await services.sources.provider(for: location).entry(at: location).kind
+                } else {
+                    // 保留原有直接打开路径，包括未知名称和不可访问的目录。
+                    kind = .directory
+                }
+                if kind == .other || ((kind == .image || kind == .video) && location.parent == nil) {
+                    throw IOError.unsupported(location)
+                }
+                entries.append((location, kind))
+            } catch {
+                guard !Task.isCancelled else { return [] }
+                onError(error, url)
+            }
         }
+        return OpenTarget.normalize(entries)
+    }
+
+    /// 打开拖入的目标，同一目录只打开一次；多出的不同书交给 `onOpenExtra`。
+    func open(_ urls: [URL]) {
         openTask?.cancel()
         restoringBook = false
         openTask = Task { [weak self] in
             guard let self else { return }
-            let location: Location
-            do {
-                location = try await services.sources.location(for: url)
-            } catch {
-                guard !Task.isCancelled else { return }
-                presentOpenError(error, url: url)
-                return
+            let targets = await Self.resolveOpenTargets(urls, using: services) { error, url in
+                self.presentOpenError(error, url: url)
             }
-            logger.info("打开 \(location.description, privacy: .public)")
-            await session.open(location, at: nil)
+            guard !Task.isCancelled, let first = targets.first else { return }
+            let extras = Array(targets.dropFirst())
+            if !extras.isEmpty { onOpenExtra?(extras) }
+            if first.book == session.book?.location, session.loadError == nil {
+                if let page = first.page, let index = session.book?.pages.firstIndex(where: { $0.id == page }) {
+                    session.go(.index(index))
+                    return
+                }
+                if first.page == nil { return }
+            }
+            logger.info("打开 \(first.book.description, privacy: .public)")
+            await session.open(first.book, at: first.page)
         }
     }
 
@@ -860,6 +892,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     func connectVolume() {
         guard let url = session.book?.location.root.mountURL else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func showOpenError(_ error: any Error, url: URL) {
+        presentOpenError(error, url: url)
     }
 
     private func presentOpenError(_ error: any Error, url: URL) {

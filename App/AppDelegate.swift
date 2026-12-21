@@ -2,6 +2,7 @@ import AppKit
 import MVCommands
 import MVFoundation
 import MVIO
+import MVReading
 import MVServices
 import MVSettings
 #if DEBUG
@@ -197,11 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startSessionStore()
         let restored = restoreSession()
         if let restored {
-            for url in urls { newTab(beside: restored)?.open([url]) }
+            if !urls.isEmpty { await openExternal(urls, restored: restored) }
         } else if urls.isEmpty {
             newWindow()
         } else {
-            open(urls, in: nil)
+            await openExternal(urls, restored: nil)
         }
         sessionSaveEnabled = true
         scheduleSessionSave()
@@ -528,7 +529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pendingURLs += urls
             return
         }
-        open(urls, in: mainController)
+        Task { await openExternal(urls, restored: nil) }
     }
 
     // MARK: 窗口
@@ -609,12 +610,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         newTab(beside: mainController)
     }
 
-    /// 第一个 URL 在 `controller`（为 nil 时新开窗口）中打开，其余各开一个标签页。
-    func open(_ urls: [URL], in controller: ReaderWindowController?) {
-        guard let first = urls.first, let target = controller ?? newWindow() else { return }
-        target.open([first])
-        for url in urls.dropFirst() {
-            newTab(beside: target)?.open([url])
+    /// 外部打开先解析，再按书去重并选择已有窗口。
+    private func openExternal(_ urls: [URL], restored: ReaderWindowController?) async {
+        guard let services else { return }
+        let targets = await ReaderWindowController.resolveOpenTargets(urls, using: services) { error, url in
+            let controller = activeReaderController ?? newWindow()
+            controller?.showOpenError(error, url: url)
+        }
+        var assigned = Set<ObjectIdentifier>()
+        for target in targets {
+            let controller: ReaderWindowController?
+            if let restored {
+                controller = newTab(beside: restored)
+            } else if let existing = controllers.first(where: { $0.session.book?.location == target.book && $0.session.loadError == nil }) {
+                controller = existing
+            } else if let active = activeReaderController {
+                controller = active.session.book == nil && active.session.loadError == nil && !assigned.contains(ObjectIdentifier(active)) ? active : newTab(beside: active)
+            } else {
+                controller = newWindow()
+            }
+            guard let controller, let window = controller.window else { continue }
+            assigned.insert(ObjectIdentifier(controller))
+            window.tabGroup?.selectedWindow = window
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            #if DEBUG
+            if !TestPresentation.isTestInstance {
+                if NSApp.isHidden { NSApp.unhide(nil) }
+                NSApp.activate()
+            }
+            #else
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            NSApp.activate()
+            #endif
+            window.makeKeyAndOrderFront(nil)
+            #if DEBUG
+            TestPresentation.present(window)
+            #endif
+            controller.openBook(target.book, at: target.page)
         }
     }
 
@@ -622,10 +654,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let services, let dispatcher, let dock, let fileOps else { return nil }
         let controller = ReaderWindowController(services: services, catalog: catalog, dispatcher: dispatcher, dock: dock, fileOps: fileOps, isMock: isMock)
         controller.scriptEvents = scriptEvents
-        controller.onOpenExtra = { [weak self, weak controller] urls in
+        controller.onOpenExtra = { [weak self, weak controller] targets in
             guard let self, let controller else { return }
-            for url in urls {
-                newTab(beside: controller)?.open([url])
+            for target in targets {
+                newTab(beside: controller)?.openBook(target.book, at: target.page)
             }
         }
         controller.onClose = { [weak self] closed in
