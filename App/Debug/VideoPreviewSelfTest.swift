@@ -244,7 +244,7 @@ final class VideoPreviewSelfTest {
         log.check(controller.session.settings.browseMode == .paged && t26.map { abs($0 - exp26) <= 0.5 } == true, "C2.6 主区瀑布流 60% 点击起播(\(t26.map { String(format: "%.2f", $0) } ?? "nil")s)")
 
         // C2.6b：点击 A 后在起播前切到 B → B 从头播
-        controller.session.update { $0.browseMode = .waterfall }; await settle(150)
+        controller.session.endPeek(); await settle(150)
         await hover(canvas: mainCanvas, window: window, index: 0, fraction: 0.6)
         _ = await waitUntil(timeoutMs: 2500) { mainCanvas.previewTime(at: 0) != nil }
         click(canvas: mainCanvas, window: window, index: 0, fraction: 0.6)
@@ -266,7 +266,7 @@ final class VideoPreviewSelfTest {
         log.check(t27a.map { abs($0 - exp27a) <= 0.5 } == true && t27b.map { abs($0 - exp27b) <= 0.6 } == true, "C2.7 页面列表跳页起播与同页跳转")
 
         // C2.8：不经悬停直接点击、非悬停切换均从头播
-        controller.session.update { $0.browseMode = .waterfall }; await settle(150)
+        controller.session.endPeek(); await settle(150)
         moveOutside(canvas: mainCanvas, window: window); await settle(80)
         click(canvas: mainCanvas, window: window, index: 1, fraction: 0.7)
         let t28a = await waitForVideoPlaybackTime(in: controller.viewer.paged)

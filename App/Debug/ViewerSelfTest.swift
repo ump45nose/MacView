@@ -377,6 +377,64 @@ final class ViewerSelfTest {
         let videoZip = try SelfTestFixtures.makeZip(from: directory, to: temporary.appending(path: "video.zip"), useDitto: false, storeOnly: true)
         await open(controller, videoZip) { $0.pages.count == 2 && $0.pages.allSatisfy { $0.metadata != nil } }
         await checkPlayback(controller, name: "压缩包内的 mp4")
+        try await checkVideoSpread(controller, fixtures: fixtures)
+    }
+
+    /// 双页里两个视频：播放器盖在自己那一页上，另一页是封面加播放按钮，点它换播。
+    private func checkVideoSpread(_ controller: ReaderWindowController, fixtures: URL) async throws {
+        guard let window = controller.window else { return }
+        let directory = temporary.appending(path: "video-spread")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (from, to) in [("h264.mp4", "a.mp4"), ("rotated.mov", "b.mov")] {
+            try FileManager.default.copyItem(at: fixtures.appending(path: "local/generated/video/\(from)"), to: directory.appending(path: to))
+        }
+        await open(controller, directory) { $0.pages.count == 2 && $0.pages.allSatisfy { $0.metadata != nil } }
+        let session = controller.session, paged = controller.viewer.paged
+        session.update { $0.pageMode = .double; $0.firstPageSingle = false; $0.widePage = .asIs }
+        await settle()
+        func ready() async {
+            for _ in 0..<60 where paged.video?.player?.currentItem?.status != .readyToPlay || !paged.slots.allSatisfy(\.hasImage) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        await ready()
+        guard paged.slots.count == 2 else { return log.check(false, "两个视频没有排成双页：\(paged.slots.count)") }
+        func check(_ playing: Int, _ name: String) {
+            let slot = paged.slots[playing], other = paged.slots[1 - playing]
+            log.check(paged.video?.identity == slot.identity && paged.video?.frame == slot.root.frame && paged.playOverlayFrames == [other.root.frame],
+                      "双页视频\(name)：播放器在第 \(playing + 1) 页 \(paged.video?.frame ?? .zero)，另一页是播放按钮 \(paged.playOverlayFrames)")
+        }
+        check(0, "打开后先播第一页")
+        log.snapshot(window, "video-spread-first")
+        try? await Task.sleep(for: .milliseconds(600))
+        let left = paged.video?.player?.currentTime().seconds ?? 0
+        func clickPage(_ index: Int) {
+            let frame = paged.slots[index].root.frame
+            let point = paged.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            if window.isKeyWindow { return click(at: point, in: window) }
+            // 不在前台时窗口会吞掉第一次点击：按命中的视图直接发。
+            let hit = window.contentView?.superview?.hitTest(point)
+            hit?.mouseDown(with: SelfTestSupport.mouseEvent(.leftMouseDown, at: point, in: window))
+            hit?.mouseUp(with: SelfTestSupport.mouseEvent(.leftMouseUp, at: point, in: window))
+        }
+        clickPage(1)
+        await settle()
+        await ready()
+        check(1, "点第二页换播")
+        log.snapshot(window, "video-spread-second")
+        clickPage(0)
+        await settle()
+        await ready()
+        try? await Task.sleep(for: .milliseconds(200))
+        let resumed = paged.video?.player?.currentTime().seconds ?? 0
+        check(0, "再点第一页换回")
+        log.check(left > 0 && resumed >= left - 0.1, "换回后接着播：\(left) → \(resumed)")
+        controller.activatePage(at: 1)
+        await settle()
+        check(1, "在页面列表选第二页就播第二页")
+        session.update { $0.pageMode = .single; $0.firstPageSingle = nil; $0.widePage = nil }
+        await settle()
+        log.check(paged.playOverlayFrames.isEmpty && paged.video?.frame == paged.slots.first?.root.frame, "回到单页没有多余的播放按钮")
     }
 
     private func checkPlayback(_ controller: ReaderWindowController, name: String) async {

@@ -980,6 +980,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
             viewer.paged.startVideo(at: videoStart, for: pages[page].entry.identity)
         }
         session.go(.index(page))
+        // 选的是当前页帧里的另一页时会话没有变化，查看器要自己看一眼：双页里换播选中的视频。
+        viewer.paged.refresh()
     }
 
     func beginPageJump() {

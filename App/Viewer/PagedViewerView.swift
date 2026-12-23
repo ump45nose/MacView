@@ -79,6 +79,15 @@ final class PagedViewerView: NSView, NSDraggingSource {
     private var occlusionObserver: (any NSObjectProtocol)?
     let navigator = NavigatorView()
     private(set) var video: VideoPageView?
+    /// 正在播放的那一页；双页里可能有两个视频，播放器只摆在这一页上。
+    private weak var videoSlot: PageSlot?
+    /// 当前页帧里选中播放的页。
+    private var chosenVideoPage: Int?
+    private var lastAnchorPage: Int?
+    /// 页帧里没在播放的视频页盖上播放按钮。
+    private var playOverlays: [ObjectIdentifier: VideoPlayOverlay] = [:]
+    /// 换播同一页帧里另一个视频时，各自播到哪里；翻页后清空。
+    private var videoPositions: [ContentIdentity: Double] = [:]
     private var pendingVideoStart: (identity: ContentIdentity, seconds: Double)?
     let magnifier = MagnifierLayer()
     private(set) var isMagnifying = false
@@ -156,6 +165,11 @@ final class PagedViewerView: NSView, NSDraggingSource {
         let frame = session.frames[session.currentFrame]
         let elements = frame.elements.filter { pages.indices.contains($0.page) }
         let turned = replaceSlots(with: elements, pages: pages)
+        let anchor = session.currentPage
+        let anchorMoved = turned || anchor != lastAnchorPage
+        lastAnchorPage = anchor
+        if turned { videoPositions.removeAll() }
+        if anchorMoved, slots.contains(where: { $0.isVideo && $0.element.page == anchor }) { chosenVideoPage = anchor }
         // 不可用的页不显示缓存里的旧图，恢复后重新请求。
         let unavailable = session.isVirtualBook ? session.unavailablePages : []
         for slot in slots { slot.setUnavailable(unavailable.contains(slot.identity.location)) }
@@ -177,6 +191,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
         }
         probeUnknown(pages: pages, elements: elements.filter { !unavailable.contains(pages[$0.page].id) })
         layoutSlots()
+        if anchorMoved, !turned { updateVideo() }
         let needsFilter = !resolvedPluginFilters.isEmpty && slots.contains { $0.needsPluginFilterUpdate(for: resolvedPluginFilters) }
         requestImages(immediately: turned || needsFilter || slots.contains { $0.baseTarget == nil })
         updateFailures()
@@ -254,6 +269,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
             retireTimer = timer
         }
         stopVideo()
+        chosenVideoPage = nil
         return true
     }
 
@@ -346,7 +362,8 @@ final class PagedViewerView: NSView, NSDraggingSource {
             slot.tiled?.layout(in: slot.root.bounds, visible: slot.root.convert(bounds, from: contentContainer.layer), scale: scale)
             errorViews[ObjectIdentifier(slot)]?.frame = rect.intersection(bounds).isEmpty ? rect : rect.intersection(bounds)
             placeholders[ObjectIdentifier(slot)]?.frame = Self.placeholderFrame(rect)
-            if slot.isVideo { video?.frame = rect }
+            if slot === videoSlot { video?.frame = rect }
+            playOverlays[ObjectIdentifier(slot)]?.frame = rect
             x += pageWidth
         }
         let frameRect = CGRect(x: left / scale, y: top / scale, width: width / scale, height: height / scale)
@@ -459,26 +476,55 @@ final class PagedViewerView: NSView, NSDraggingSource {
             video.seek(to: target)
         } else {
             pendingVideoStart = (identity, target)
+            if let slot = slots.first(where: { $0.isVideo && $0.identity == identity }) { playVideo(in: slot) }
         }
     }
 
-    /// 每个窗口只有一个活动的播放器：页帧里第一个视频页。
+    /// 播放页帧里的另一个视频；原来那个停下，切回来时接着播。
+    private func playVideo(in slot: PageSlot) {
+        if let video, let seconds = video.player?.currentTime().seconds, seconds.isFinite { videoPositions[video.identity] = seconds }
+        chosenVideoPage = slot.element.page
+        updateVideo()
+    }
+
+    /// 每个窗口只有一个活动的播放器：页帧里选中的视频页，没有选中时是第一个。
     private func updateVideo() {
-        guard let slot = slots.first(where: \.isVideo), slot.failure == nil, !slot.isUnavailable else {
+        let playable = slots.filter { $0.isVideo && $0.failure == nil && !$0.isUnavailable }
+        guard let slot = playable.first(where: { $0.element.page == chosenVideoPage }) ?? playable.first else {
             pendingVideoStart = nil
             stopVideo()
             return
         }
-        if video?.identity != slot.identity {
+        if video == nil || videoSlot !== slot {
             stopVideo()
-            let startTime = pendingVideoStart?.identity == slot.identity ? pendingVideoStart?.seconds : nil
+            let startTime = pendingVideoStart?.identity == slot.identity ? pendingVideoStart?.seconds : videoPositions[slot.identity]
             pendingVideoStart = nil
             let view = VideoPageView(identity: slot.identity, sources: sources, pipeline: pipeline, startTime: startTime)
             view.onFailure = { [weak slot] error in slot?.fail(error) }
             view.frame = slot.root.frame
             contentContainer.addSubview(view)
             video = view
+            videoSlot = slot
             view.start()
+        }
+        updatePlayOverlays(playable.filter { $0 !== slot })
+    }
+
+    private func updatePlayOverlays(_ waiting: [PageSlot]) {
+        let keys = Set(waiting.map(ObjectIdentifier.init))
+        for (key, view) in playOverlays where !keys.contains(key) {
+            view.removeFromSuperview()
+            playOverlays[key] = nil
+        }
+        for slot in waiting where playOverlays[ObjectIdentifier(slot)] == nil {
+            let view = VideoPlayOverlay()
+            view.onPlay = { [weak self, weak slot] in
+                guard let self, let slot else { return }
+                playVideo(in: slot)
+            }
+            view.frame = slot.root.frame
+            addSubview(view, positioned: .below, relativeTo: navigator)
+            playOverlays[ObjectIdentifier(slot)] = view
         }
     }
 
@@ -486,7 +532,13 @@ final class PagedViewerView: NSView, NSDraggingSource {
         video?.stop()
         video?.removeFromSuperview()
         video = nil
+        videoSlot = nil
+        updatePlayOverlays([])
     }
+
+    #if DEBUG
+    var playOverlayFrames: [CGRect] { playOverlays.values.map(\.frame) }
+    #endif
 
     /// 动图只在分页模式播放，帧按基础图的目标解码。
     private func updateAnimation() {
@@ -1070,6 +1122,54 @@ final class PagedViewerView: NSView, NSDraggingSource {
         requestTimer?.invalidate()
         pluginFilterActivity?.reset()
     }
+}
+
+/// 双页里没在播放的视频：封面中央一个播放按钮，点画面任意处开始播放。其余手势交给查看器。
+@MainActor
+final class VideoPlayOverlay: NSView {
+    private static let side: CGFloat = 56
+    private let disc = NSView()
+    private let icon = NSImageView()
+    var onPlay: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        disc.wantsLayer = true
+        disc.layer?.cornerRadius = Self.side / 2
+        disc.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
+        icon.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 22, weight: .medium))
+        icon.contentTintColor = .white
+        disc.addSubview(icon)
+        addSubview(disc)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(String(localized: "播放"))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let side = Self.side
+        disc.frame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        icon.frame = disc.bounds.offsetBy(dx: 2, dy: 0)
+    }
+
+    override func accessibilityPerformPress() -> Bool { onPlay?(); return true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onPlay?() }
+    }
+    override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
+    override func rightMouseDragged(with event: NSEvent) { superview?.rightMouseDragged(with: event) }
+    override func rightMouseUp(with event: NSEvent) { superview?.rightMouseUp(with: event) }
+    override func scrollWheel(with event: NSEvent) { superview?.scrollWheel(with: event) }
+    override func magnify(with event: NSEvent) { superview?.magnify(with: event) }
+    override func smartMagnify(with event: NSEvent) { superview?.smartMagnify(with: event) }
+    override func rotate(with event: NSEvent) { superview?.rotate(with: event) }
 }
 
 /// 出错的项：错误留在那一格，不打断整本书。
