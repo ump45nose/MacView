@@ -149,6 +149,28 @@ struct FileReadingTests {
         #expect(result[1].metadata?.pixelSize.width == 2)
     }
 
+    @Test("相邻的文件夹有没有可看的页，按它自己的递归设置判断；压缩包不探测")
+    @MainActor func neighborUsesOwnRecursion() async throws {
+        let fixture = try ReadingFixture()
+        let first = try fixture.pageDirectory("shelf/1", names: ["1.png"])
+        for name in ["shelf/2/a", "shelf/2/b", "shelf/3/a", "shelf/3/b"] { _ = try fixture.pageDirectory(name, names: ["1.png"]) }
+        _ = try fixture.pageDirectory("shelf/4.zip", names: [])
+        let pages = [MockNode.image("1.png", PixelSize(width: 64, height: 64))]
+        let nested = [MockNode.directory("a", pages), .directory("b", pages)]
+        let pipeline = fixture.mockPipeline([.directory("shelf", [.directory("1", pages), .directory("2", nested), .directory("3", nested)])])
+        let recursive = try await fixture.location(fixture.directory.appending(path: "shelf/3"))
+        let store = MockSettingsStore(memories: [BookMemory(book: recursive, settings: BookSettings(recursion: RecursionSpec(enabled: true, maxDepth: 3)))])
+        let session = ReaderSession(
+            loader: fixture.loader(pipeline), settings: store,
+            bookshelf: FileBookshelf(sources: fixture.registry, directories: fixture.directories), pipeline: pipeline
+        )
+        await session.open(try await fixture.location(first), at: nil)
+        #expect(await session.openNeighborBook(.forward, sort: SortSpec(key: .name)) == .opened(skipped: 1))
+        #expect(session.book?.location == recursive)
+        #expect(session.book?.pages.count == 2)
+        #expect(try await session.neighborBook(.forward, sort: SortSpec(key: .name))?.location.name == "4.zip")
+    }
+
     @Test("真实书架、缓存首批、排序相邻书、封面和穿透")
     func bookshelf() async throws {
         let fixture = try ReadingFixture()

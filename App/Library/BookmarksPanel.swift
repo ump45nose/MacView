@@ -722,6 +722,11 @@ private final class BookmarkCell: NSView {
 private final class LibraryOutlineView: NSOutlineView {
     var onContextMenu: ((Int?) -> NSMenu?)?
 
+    /// ←、→ 用来收起和展开文件夹，只有空格交给窗口翻页。
+    override func keyDown(with event: NSEvent) {
+        if event.isPageTurnKey, event.specialKey == nil { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func menu(for event: NSEvent) -> NSMenu? {

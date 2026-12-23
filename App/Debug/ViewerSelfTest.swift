@@ -276,11 +276,16 @@ final class ViewerSelfTest {
             click(at: document.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil), in: window)
             await settle()
             log.check(session.settings.browseMode == .paged && session.currentPage == 10, "瀑布流单击第 11 页进入分页：\(session.settings.browseMode)、\(session.currentPage + 1)")
+            log.check(session.isPeeking, "点开单张只是临时看，书仍是瀑布流")
+            SelfTestSupport.sendEscapeKey(in: window)
+            await settle()
+            log.check(!session.isPeeking && session.settings.browseMode == .waterfall && session.currentPage == 10, "Esc 回到瀑布流并停在第 11 页：\(session.settings.browseMode)、\(session.currentPage + 1)")
         } else {
             log.check(false, "瀑布流第 11 页没有位置")
         }
         // 定位进度：换一本没读过尺寸的书，从第 k 页打开。第一帧画面由手测确认。
-        session.update { $0.browseMode = .paged }
+        // 切换会成为默认，后面打开的书都用分页。
+        session.switchDisplayMode(BookSettings(browseMode: .paged))
         await settle()
     }
 

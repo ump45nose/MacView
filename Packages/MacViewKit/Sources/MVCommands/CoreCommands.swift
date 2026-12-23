@@ -191,7 +191,7 @@ public enum CoreCommands {
     private static let groups: [Group] = [
         Group(title: "文件", sections: [
             Section([
-                command(.fileOpen, .init("打开文件夹或压缩包…", bundle: .main), "book", scope: .global,
+                command(.fileOpen, .init("打开…", bundle: .main), "book", scope: .global,
                         keys: [KeyChord("o", modifiers: .command)], symbol: "folder"),
             ], trailingNodes: [.dynamic(.sources)]),
             Section([
@@ -278,11 +278,10 @@ public enum CoreCommands {
         ]),
         Group(title: "翻页", sections: [
             Section([
-                command(.frameNext, .init("下一帧", bundle: .main), "page", keys: [KeyChord("Right"), KeyChord("Space")], symbol: "arrow.right"),
-                command(.framePrevious, .init("上一帧", bundle: .main), "page",
-                        keys: [KeyChord("Left"), KeyChord("Space", modifiers: .shift)], symbol: "arrow.left"),
-                command(.frameLeft, .init("左侧一帧", bundle: .main), "page", symbol: "chevron.backward"),
-                command(.frameRight, .init("右侧一帧", bundle: .main), "page", symbol: "chevron.forward"),
+                commandMany(.frameNext, .init("下一帧", bundle: .main), "page", key: KeyChord("Space"), scopes: [.viewer, .list], symbol: "arrow.right"),
+                commandMany(.framePrevious, .init("上一帧", bundle: .main), "page", key: KeyChord("Space", modifiers: .shift), scopes: [.viewer, .list], symbol: "arrow.left"),
+                commandMany(.frameLeft, .init("左侧一帧", bundle: .main), "page", key: KeyChord("Left"), scopes: [.viewer, .list], symbol: "chevron.backward"),
+                commandMany(.frameRight, .init("右侧一帧", bundle: .main), "page", key: KeyChord("Right"), scopes: [.viewer, .list], symbol: "chevron.forward"),
                 command(.pageNext, .init("下一页", bundle: .main), "page", keys: [KeyChord("Right", modifiers: .option)], symbol: "arrow.right.to.line"),
                 command(.pagePrevious, .init("上一页", bundle: .main), "page", keys: [KeyChord("Left", modifiers: .option)], symbol: "arrow.left.to.line"),
             ]),

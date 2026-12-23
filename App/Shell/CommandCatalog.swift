@@ -196,7 +196,9 @@ extension AppDelegate {
                 return !session.frames.isEmpty
             }) { [weak self] context, _ in
                 guard let session = self?.controller(for: context.session)?.session else { return }
-                session.go(Self.frameMove(for: id, direction: session.settings.direction))
+                // 竖条从上往下排，没有左右之分，→ 总是往后。
+                let direction = session.settings.browseMode == .verticalStrip ? .leftToRight : session.settings.direction
+                session.go(Self.frameMove(for: id, direction: direction))
             }
         }
     }

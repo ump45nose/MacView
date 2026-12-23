@@ -940,6 +940,7 @@ private final class PlaylistTableView: NSTableView {
         case .carriageReturn?, .enter?:
             if plain { onReturn?() } else { super.keyDown(with: event) }
         default:
+            if event.isPageTurnKey { nextResponder?.keyDown(with: event); return }
             super.keyDown(with: event)
         }
     }

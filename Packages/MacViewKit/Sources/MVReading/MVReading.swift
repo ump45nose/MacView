@@ -51,6 +51,16 @@ public enum ShelfEvent: Sendable {
     case sorted([Entry])
 }
 
+/// `ReaderSession.openNeighborBook` 的结果。
+public enum NeighborOutcome: Sendable, Equatable {
+    /// 已打开；`skipped` 是途中跳过的没有图片或视频的文件夹数。
+    case opened(skipped: Int)
+    /// 这个方向上没有可看的书。
+    case noMore
+    /// 读取失败（原因在 `loadError`），或被别的打开操作取代。
+    case failed
+}
+
 public enum NavigationDirection: Sendable {
     case forward, backward
 }

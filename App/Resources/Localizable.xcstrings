@@ -5559,18 +5559,6 @@
         }
       }
     },
-    "打开文件夹或压缩包…": {
-      "comment": "MVCommands 的命令标题或菜单标题，键来自 CoreCommands.swift",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Folder or Archive…"
-          }
-        }
-      }
-    },
     "打开来源": {
       "localizations": {
         "en": {
@@ -6817,12 +6805,12 @@
         }
       }
     },
-    "新打开的书使用这些默认值。书的设置优先于路径规则，路径规则优先于这里。": {
+    "没有单独设置过的书使用这些默认值。在主窗口里切换浏览方式、单双页或缩放，也会改这里的默认。书的设置优先于路径规则，路径规则优先于这里。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Newly opened books use these defaults. A book’s settings override path rules, and path rules override these."
+            "value": "Books without settings of their own use these defaults. Switching the browse mode, page layout, or zoom in the main window also changes them. A book’s settings override path rules, and path rules override these."
           }
         }
       }
@@ -11353,12 +11341,32 @@
         }
       }
     },
-    "这里同样是默认值；在主窗口“显示”里的改动只作用于当前书。": {
+    "这里同样是默认值。在主窗口切换缩放会一并改这里；“显示”里的其他改动只作用于当前书。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These are defaults too. Changes under “View” in the main window apply only to the current book."
+            "value": "These are defaults too. Switching the zoom mode in the main window also changes it here; other changes under “View” apply only to the current book."
+          }
+        }
+      }
+    },
+    "按 Esc 返回刚才的浏览方式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press Esc to return to the previous browse mode"
+          }
+        }
+      }
+    },
+    "这本书没有上一级文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This book has no parent folder"
           }
         }
       }
@@ -11525,16 +11533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose Folder…"
-          }
-        }
-      }
-    },
-    "选择要打开的文件夹或压缩包": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a folder or archive to open"
           }
         }
       }
@@ -12309,6 +12307,116 @@
           "stringUnit": {
             "state": "translated",
             "value": ", skipped %lld (already exists in destination)"
+          }
+        }
+      }
+    },
+    "选择要打开的文件夹、压缩包、图片或视频": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a folder, archive, image, or video to open"
+          }
+        }
+      }
+    },
+    "跳过了 %lld 个没有图片或视频的文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders skipped (no images or videos): %lld"
+          }
+        }
+      }
+    },
+    "已经是最后一本书": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the last book"
+          }
+        }
+      }
+    },
+    "已经是第一本书": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the first book"
+          }
+        }
+      }
+    },
+    "已经是最后一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the last page"
+          }
+        }
+      }
+    },
+    "已经是第一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the first page"
+          }
+        }
+      }
+    },
+    "已经是最后一页，按 %@ 看下一本书": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the last page. Press %@ for the next book"
+          }
+        }
+      }
+    },
+    "已经是第一页，按 %@ 看上一本书": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the first page. Press %@ for the previous book"
+          }
+        }
+      }
+    },
+    "播放列表没有上一本和下一本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playlists have no previous or next book"
+          }
+        }
+      }
+    },
+    "右开（从右往左翻）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right to Left"
+          }
+        }
+      }
+    },
+    "双页显示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two Pages"
           }
         }
       }

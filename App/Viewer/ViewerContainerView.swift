@@ -45,6 +45,11 @@ final class ViewerContainerView: NSView, InputScoped {
     private var appliedEffects: EffectChain = .empty
     private var appliedBackground: ViewerBackground = .auto
     private(set) var isFullScreen = false
+    private var idleTask: Task<Void, Never>?
+    /// 在瀑布流或连续模式里点开了一张。
+    var onPeek: (() -> Void)?
+    /// 从竖条或横条末尾打开下一本书。
+    var onOpenNextBook: (() -> Void)?
     private var edgeColorBook: Location?
     private var edgeColorGeneration: UInt64 = 0
     private var edgeColorTask: Task<Void, Never>?
@@ -89,7 +94,7 @@ final class ViewerContainerView: NSView, InputScoped {
         pipeline = services.pipeline
         checker = services.availability
         paged = PagedViewerView(session: session, pipeline: services.pipeline, sources: services.sources)
-        continuous = ContinuousViewer(session: session, pipeline: services.pipeline, settings: services.settings, bookshelf: services.bookshelf)
+        continuous = ContinuousViewer(session: session, pipeline: services.pipeline, settings: services.settings)
         hud = ViewerHUD(session: session, pipeline: services.pipeline)
         gestureRecognizer = ViewerGestureRecognizer(trailView: gestureTrailView)
         super.init(frame: .zero)
@@ -159,6 +164,7 @@ final class ViewerContainerView: NSView, InputScoped {
             if self?.session.unavailablePages.contains(location) == true { return .missing }
             return .failed(String(localized: "无法读取原文件"))
         }
+        continuous.onOpenNextBook = { [weak self] in self?.onOpenNextBook?() }
         continuous.onPageFailure = { [weak self] location in self?.recheckAvailability { $0 == location } }
         continuous.onRemoveUnavailable = { [weak self] location in
             guard let id = self?.session.book?.location.playlistID, let app = NSApp.delegate as? AppDelegate else { return }
@@ -253,7 +259,73 @@ final class ViewerContainerView: NSView, InputScoped {
         guard isFullScreen != fullScreen else { return }
         isFullScreen = fullScreen
         updateFrostedVisibility()
+        updateFullScreenAppearance()
         applyBackgroundColor(animated: false)
+        hud.isHidden = true
+        if fullScreen { pointerMoved() } else { stopIdling() }
+    }
+
+    /// 全屏看图默认用黑底，盖住“自动”和看不到桌面的毛玻璃；用户明确选的其他背景保留。
+    private var usesFullScreenBlack: Bool {
+        guard isFullScreen, !isEmptyState else { return false }
+        return switch appliedBackground {
+        case .auto, .frostedGlass, .black: true
+        case .imageColor: lastImageColor == nil
+        case .gray, .white, .checkerboard, .custom: false
+        }
+    }
+
+    /// 黑底上的提示、浮层用深色外观，文字才看得清。
+    private func updateFullScreenAppearance() {
+        let dark = usesFullScreenBlack && appliedBackground != .imageColor
+        guard dark != (appearance != nil) else { return }
+        appearance = dark ? NSAppearance(named: .darkAqua) : nil
+    }
+
+    // MARK: 全屏静止时收起浮层和指针
+
+    static let idleDelay: Duration = .seconds(2)
+
+    /// 全屏时鼠标动了：浮层恢复，重新计时。
+    private func pointerMoved() {
+        guard isFullScreen else { return }
+        setOverlaysHidden(false)
+        idleTask?.cancel()
+        idleTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.idleDelay)
+                guard !Task.isCancelled, let self else { return }
+                if canIdle {
+                    hud.isHidden = true
+                    setOverlaysHidden(true)
+                    NSCursor.setHiddenUntilMouseMoves(true)
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopIdling() {
+        idleTask?.cancel()
+        idleTask = nil
+        setOverlaysHidden(false)
+        NSCursor.setHiddenUntilMouseMoves(false)
+    }
+
+    /// 按着鼠标、开着对话框或弹出层、指针停在面板或工具栏上时不收起。
+    private var canIdle: Bool {
+        guard let window, window.isKeyWindow, NSEvent.pressedMouseButtons == 0, window.attachedSheet == nil,
+              // 全屏工具栏是子窗口，收起时停在屏幕外；弹出层也是子窗口。
+              !(window.childWindows ?? []).contains(where: { $0.isVisible && $0.frame.intersects(window.frame) }) else { return false }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard let hit = window.contentView?.superview?.hitTest(point) else { return true }
+        return hit.isDescendant(of: self)
+    }
+
+    private func setOverlaysHidden(_ hidden: Bool) {
+        continuous.overlaysHidden = hidden
+        sourcePill.alphaValue = hidden ? 0 : 1
+        paged.navigator.alphaValue = hidden ? 0 : 1
     }
 
     private func updateFrostedVisibility() {
@@ -261,6 +333,7 @@ final class ViewerContainerView: NSView, InputScoped {
     }
 
     private func resolvedBackgroundColor() -> CGColor {
+        if usesFullScreenBlack { return .black }
         if appliedBackground == .frostedGlass && !isFullScreen {
             return NSColor.clear.cgColor
         }
@@ -364,6 +437,25 @@ final class ViewerContainerView: NSView, InputScoped {
         super.keyDown(with: event)
     }
 
+    /// 没有绑定命令的 ↑、↓、PageUp、PageDown：分页时滚动或翻页，横条翻页。竖条和瀑布流由画布自己滚。
+    func handleScrollKey(_ event: NSEvent) -> Bool {
+        let down: Bool, byScreen: Bool
+        switch event.specialKey {
+        case .downArrow: (down, byScreen) = (true, false)
+        case .upArrow: (down, byScreen) = (false, false)
+        case .pageDown: (down, byScreen) = (true, true)
+        case .pageUp: (down, byScreen) = (false, true)
+        default: return false
+        }
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !session.frames.isEmpty else { return false }
+        switch session.settings.browseMode {
+        case .paged: paged.scroll(down: down, byScreen: byScreen, isRepeat: event.isARepeat)
+        case .horizontalStrip: session.go(down ? .nextFrame : .previousFrame)
+        case .verticalStrip, .waterfall: return false
+        }
+        return true
+    }
+
     override func smartMagnify(with event: NSEvent) {
         if !gestureRecognizer.handleSmartMagnify(event) {
             super.smartMagnify(with: event)
@@ -446,6 +538,7 @@ final class ViewerContainerView: NSView, InputScoped {
             needsApply = true
         }
 
+        updateFullScreenAppearance()
         if needsApply {
             applyBackgroundColor(animated: false)
         }
@@ -583,6 +676,7 @@ final class ViewerContainerView: NSView, InputScoped {
         activationTokens = []
         viewportTimer?.invalidate()
         metadataToastTask?.cancel()
+        idleTask?.cancel()
         paged.cancelLoads()
         continuous.leave()
         hud.cancel()
@@ -592,9 +686,10 @@ final class ViewerContainerView: NSView, InputScoped {
         if let videoStart, let pages = session.book?.pages, pages.indices.contains(page) {
             paged.startVideo(at: videoStart, for: pages[page].entry.identity)
         }
-        session.update { $0.browseMode = .paged }
+        session.beginPeek()
         session.go(.index(page))
         window?.makeFirstResponder(self)
+        onPeek?()
     }
 
     /// `zoom.in`、`zoom.out` 和 HUD 的按钮：分页以光标为中心，连续和瀑布改项的尺寸。
@@ -740,8 +835,11 @@ final class ViewerContainerView: NSView, InputScoped {
     // MARK: 输入
 
     override func mouseMoved(with event: NSEvent) {
+        pointerMoved()
         guard session.settings.browseMode == .paged, session.book != nil, !session.frames.isEmpty else { return }
-        hud.isHidden = bounds.maxY - convert(event.locationInWindow, from: nil).y > ViewerHUD.revealDistance
+        // 全屏时碰到底部才浮出，浮出后在原来的范围内保持。
+        let distance = bounds.maxY - convert(event.locationInWindow, from: nil).y
+        hud.isHidden = distance > (isFullScreen && hud.isHidden ? ViewerHUD.fullScreenRevealDistance : ViewerHUD.revealDistance)
     }
 
     override func mouseExited(with event: NSEvent) {

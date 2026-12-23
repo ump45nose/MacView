@@ -49,7 +49,7 @@ private struct ViewOptionsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(Self.modes, id: \.self) { mode in
                     Button {
-                        session.update { $0.scaleMode = mode }
+                        session.switchDisplayMode(BookSettings(scaleMode: mode))
                         viewer.paged.resetTransform()
                     } label: {
                         HStack(spacing: 8) {

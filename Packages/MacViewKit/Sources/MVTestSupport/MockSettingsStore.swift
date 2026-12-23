@@ -83,6 +83,16 @@ public final class MockSettingsStore: SettingsStore {
         }
     }
 
+    public func rememberDisplayMode(_ mode: BookSettings) async throws {
+        state.withLock { current in
+            let next = current.global.defaultBook.applying(mode)
+            guard next != current.global.defaultBook else { return }
+            current.global.defaultBook = next
+            current.notify(.displayModeRemembered)
+            current.notify(.global)
+        }
+    }
+
     public func pathRules() async -> [PathRule] {
         state.withLock { $0.rules }
     }

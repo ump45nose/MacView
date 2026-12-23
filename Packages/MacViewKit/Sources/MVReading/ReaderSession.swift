@@ -20,6 +20,8 @@ public final class ReaderSession {
     public private(set) var loadID = 0
     public var onBookOpened: (@MainActor (Location) -> Void)?
     public var onBoundaryReached: (@MainActor (NavigationDirection) -> Void)?
+    /// 正在瀑布流或连续模式里临时看单张。不记入书，也不影响默认；`endPeek()` 回到原来的浏览方式。
+    public private(set) var isPeeking = false
     public var isVirtualBook: Bool { book?.location.playlistID != nil }
     public private(set) var unavailablePages: Set<Location> = []
 
@@ -37,7 +39,14 @@ public final class ReaderSession {
     private let bookshelf: any Bookshelf
     private let pipeline: any ImagePipeline
     @ObservationIgnored private var resolved: ResolvedBookSettings = .default
+    /// 最近一次解析出的设置，未经“保持现状”处理；与新结果逐字段比较，只有真正改过的显示模式才作用到已打开的书。
+    @ObservationIgnored private var base: ResolvedBookSettings = .default
     @ObservationIgnored private var bookLayer = BookSettings()
+    /// 书层刚清除了显示模式，下一次重新解析要采用继承来的值。
+    @ObservationIgnored private var inheritsDisplayMode = false
+    /// 尚未写完的默认显示模式；按切换顺序写入，打开书之前先等它写完。
+    @ObservationIgnored private var displayModeTask: Task<Void, Never>?
+    @ObservationIgnored private var displayModeToken = 0
     private var global: GlobalSettings = .default
     @ObservationIgnored private var anchor: Location?
     @ObservationIgnored private var anchorIndex = 0
@@ -76,10 +85,12 @@ public final class ReaderSession {
         self.pipeline = pipeline
         let changes = settings.changes()
         settingsTask = Task { [weak self] in
+            await self?.settingsChanged()
             for await change in changes {
                 guard !Task.isCancelled else { return }
                 switch change {
                 case .global, .pathRules: await self?.settingsChanged()
+                case .displayModeRemembered: await self?.settingsChanged(keepingDisplayMode: true)
                 case .profiles, .fileError: break // SettingsStore 保留上一份可用配置。
                 }
             }
@@ -114,15 +125,22 @@ public final class ReaderSession {
         cancelAdjacent()
         pipeline.cancelAll(session: id)
         if let memory { await store.saveBookMemory(memory) }
+        await displayModeTask?.value
         if location.playlistID == nil { await bookshelf.rememberBook(location) }
         let remembered = await store.bookMemory(for: location)
         let resolved = await store.resolve(for: location)
         let global = await store.global()
         guard current == generation else { return }
         self.resolved = resolved
+        base = resolved
         self.global = global
-        bookLayer = remembered?.settings ?? BookSettings()
-        settings = resolved
+        // 空窗口里改过的设置带进第一本书，书自己记过的优先。
+        var layer = book == nil ? bookLayer : BookSettings()
+        if let settings = remembered?.settings { layer.merge(settings) }
+        bookLayer = layer
+        inheritsDisplayMode = false
+        isPeeking = false
+        settings = effectiveSettings()
         seedRandomOrder()
         openedAt = Date()
         loadID = current
@@ -447,10 +465,10 @@ public final class ReaderSession {
     private func openAfterRemoval(book location: Location, removed: Location) {
         let current = generation
         let sort = neighborSort
-        Task { [weak self, bookshelf] in
-            let next = try? await bookshelf.neighbor(of: removed, .forward, sort: sort)
+        Task { [weak self] in
+            let next = try? await self?.neighborBook(of: removed, .forward, sort: sort)
             guard let self, self.generation == current else { return }
-            if let next { await self.open(next, at: nil) }
+            if let next { await self.open(next.location, at: nil) }
             else { self.loadError = IOError.notFound(location) }
         }
     }
@@ -500,17 +518,124 @@ public final class ReaderSession {
         prefetch()
     }
 
-    public func openNeighborBook(_ direction: NavigationDirection, sort: SortSpec) async {
-        guard !isVirtualBook, let location = book?.location else { return }
+    /// 打开相邻的书，没有图片或视频的文件夹跳过不停，找不到时留在当前书。等到书加载完才返回；`willOpen` 在开始打开时调用，参数是跳过的文件夹数。
+    @discardableResult
+    public func openNeighborBook(
+        _ direction: NavigationDirection, sort: SortSpec, willOpen: ((_ skipped: Int) -> Void)? = nil
+    ) async -> NeighborOutcome {
+        guard !isVirtualBook, book != nil else { return .noMore }
+        let current = generation
         do {
-            if let neighbor = try await bookshelf.neighbor(of: location, direction, sort: sort) { await open(neighbor, at: nil) }
-        } catch { loadError = error }
+            let neighbor = try await neighborBook(direction, sort: sort)
+            // 查找途中用户可能已经打开了别的书。
+            guard current == generation, !Task.isCancelled else { return .failed }
+            guard let neighbor else { return .noMore }
+            willOpen?(neighbor.skipped)
+            await open(neighbor.location, at: nil)
+            return .opened(skipped: neighbor.skipped)
+        } catch {
+            if current == generation, !Task.isCancelled, !(error is CancellationError) { loadError = error }
+            return .failed
+        }
+    }
+
+    /// 相邻的书，以及途中跳过了多少个没有图片或视频的文件夹。这个方向上没有可看的书时返回 nil。
+    public func neighborBook(_ direction: NavigationDirection, sort: SortSpec) async throws -> (location: Location, skipped: Int)? {
+        guard !isVirtualBook, let location = book?.location else { return nil }
+        return try await neighborBook(of: location, direction, sort: sort)
+    }
+
+    private func neighborBook(of location: Location, _ direction: NavigationDirection, sort: SortSpec) async throws -> (location: Location, skipped: Int)? {
+        guard let first = try await bookshelf.neighbor(of: location, direction, sort: sort) else { return nil }
+        if try await hasPages(first) { return (first, 0) }
+        guard let parent = first.parent, let books = try await Self.firstSorted(bookshelf.items(in: parent, sort: sort)),
+              let index = books.firstIndex(where: { $0.location == first }) else { return nil }
+        let rest = direction == .forward ? Array(books[(index + 1)...]) : books[..<index].reversed()
+        for (offset, entry) in rest.enumerated() where try await hasPages(entry.location) {
+            return (entry.location, offset + 1)
+        }
+        return nil
+    }
+
+    /// 文件夹里有没有可看的页，按它自己的设置（例如递归）判断，看到第一页就停。压缩包不探测；读取失败算有，打开后显示错误。
+    private func hasPages(_ location: Location) async throws -> Bool {
+        if case .archive = EntryKind(fileName: location.name) { return true }
+        var settings = await store.resolve(for: location)
+        if let remembered = await store.bookMemory(for: location)?.settings { settings = settings.applying(remembered) }
+        do {
+            for try await event in loader.load(location, settings: settings, startingAt: nil) {
+                switch event {
+                case let .appended(pages), let .sorted(pages): if !pages.isEmpty { return true }
+                default: continue
+                }
+            }
+            try Task.checkCancellation()
+            return false
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            return true
+        }
     }
 
     public func update(_ change: (inout BookSettings) -> Void) {
-        let previous = settings
+        let layer = bookLayer
         change(&bookLayer)
-        settings = resolved.applying(bookLayer)
+        if bookLayer.browseMode != layer.browseMode { isPeeking = false }
+        for field in Self.displayModeFields where field.isCleared(layer, bookLayer) { inheritsDisplayMode = true }
+        settingsUpdated()
+    }
+
+    /// 用户在窗口里切换浏览方式、单双页或缩放：记在当前书上，也成为之后打开的书的默认。
+    /// `change` 只看 `browseMode`、`pageMode`、`scaleMode`、`fixedScale`；没有打开书时只改默认。
+    public func switchDisplayMode(_ change: BookSettings) {
+        var mode = BookSettings(browseMode: change.browseMode, pageMode: change.pageMode, scaleMode: change.scaleMode, fixedScale: change.fixedScale)
+        if mode.browseMode != nil { isPeeking = false }
+        let current = resolved.applying(bookLayer)
+        // 浏览方式与单双页、缩放模式与固定比例各是一组，成组记下，之后默认变化时这本书才不会只变一半。
+        if mode.browseMode != nil || mode.pageMode != nil {
+            mode.browseMode = mode.browseMode ?? current.browseMode
+            mode.pageMode = mode.pageMode ?? current.pageMode
+        }
+        if mode.scaleMode != nil || mode.fixedScale != nil {
+            mode.scaleMode = mode.scaleMode ?? current.scaleMode
+            mode.fixedScale = mode.fixedScale ?? current.fixedScale
+        }
+        if book == nil { resolved = resolved.applying(mode) } else { bookLayer.merge(mode) }
+        settingsUpdated()
+        displayModeToken += 1
+        let token = displayModeToken, earlier = displayModeTask, store = store, remembered = mode
+        displayModeTask = Task { [weak self] in
+            await earlier?.value
+            do { try await store.rememberDisplayMode(remembered) }
+            catch { Logger(category: "settings").error("记住显示模式失败：\(error.localizedDescription, privacy: .public)") }
+            if let self, self.displayModeToken == token { self.displayModeTask = nil }
+        }
+    }
+
+    /// 在瀑布流或连续模式里点开一张：临时用分页看，书和默认的浏览方式都不变。
+    public func beginPeek() {
+        guard settings.browseMode != .paged else { return }
+        isPeeking = true
+        settingsUpdated()
+    }
+
+    /// 回到点开之前的浏览方式，停在当前页。
+    public func endPeek() {
+        guard isPeeking else { return }
+        isPeeking = false
+        settingsUpdated()
+    }
+
+    private func effectiveSettings() -> ResolvedBookSettings {
+        var value = resolved.applying(bookLayer)
+        if value.browseMode == .paged { isPeeking = false }
+        if isPeeking { value.browseMode = .paged }
+        return value
+    }
+
+    private func settingsUpdated() {
+        let previous = settings
+        settings = effectiveSettings()
         if Self.onlyDisplayAppearanceChanged(from: previous, to: settings) {
             remember()
             return
@@ -553,6 +678,7 @@ public final class ReaderSession {
         saveTask?.cancel()
         saveTask = nil
         if let memory { await store.saveBookMemory(memory) }
+        await displayModeTask?.value
     }
 
     private func apply(_ event: BookLoadEvent) {
@@ -705,8 +831,16 @@ public final class ReaderSession {
             let resolved = await store.resolve(for: snapshot.book)
             guard !Task.isCancelled, let self, current == self.generation, self.memory == snapshot else { return }
             let previous = self.settings
-            self.resolved = resolved
-            self.settings = resolved.applying(self.bookLayer)
+            var next = resolved
+            if self.inheritsDisplayMode {
+                self.inheritsDisplayMode = false
+                self.base = resolved
+            } else {
+                // 默认可能刚被别的窗口切换过，这里不采用；真正的设置变化由 settingsChanged 处理。
+                for field in Self.displayModeFields { field.copy(self.resolved, &next) }
+            }
+            self.resolved = next
+            self.settings = self.effectiveSettings()
             if Self.onlyDisplayAppearanceChanged(from: previous, to: self.settings) { return }
             self.layoutFrames()
             self.prefetch()
@@ -787,6 +921,24 @@ public final class ReaderSession {
         }
     }
 
+    /// 会随切换记为默认的字段。已打开的书逐字段保持现状。
+    private struct DisplayModeField {
+        let isChanged: (ResolvedBookSettings, ResolvedBookSettings) -> Bool
+        let copy: (ResolvedBookSettings, inout ResolvedBookSettings) -> Void
+        let isCleared: (BookSettings, BookSettings) -> Bool
+
+        init<Value: Equatable>(_ resolved: WritableKeyPath<ResolvedBookSettings, Value>, _ book: KeyPath<BookSettings, Value?>) {
+            isChanged = { $0[keyPath: resolved] != $1[keyPath: resolved] }
+            copy = { $1[keyPath: resolved] = $0[keyPath: resolved] }
+            isCleared = { $0[keyPath: book] != nil && $1[keyPath: book] == nil }
+        }
+    }
+
+    private static let displayModeFields = [
+        DisplayModeField(\.browseMode, \.browseMode), DisplayModeField(\.pageMode, \.pageMode),
+        DisplayModeField(\.scaleMode, \.scaleMode), DisplayModeField(\.fixedScale, \.fixedScale),
+    ]
+
     private static func onlyDisplayAppearanceChanged(from previous: ResolvedBookSettings, to current: ResolvedBookSettings) -> Bool {
         var normalized = current
         normalized.effects = previous.effects
@@ -794,18 +946,32 @@ public final class ReaderSession {
         return normalized == previous
     }
 
-    private func settingsChanged() async {
-        guard book != nil else { global = await store.global(); return }
+    private func settingsChanged(keepingDisplayMode: Bool = false) async {
         let current = generation
+        guard book != nil else {
+            let global = await store.global()
+            guard current == generation, book == nil else { return }
+            self.global = global
+            // 自己切换的模式还没写完时，写完后的事件会再来一次。
+            guard displayModeTask == nil else { return }
+            resolved = global.defaultBook
+            base = resolved
+            let next = effectiveSettings()
+            if next != settings { settings = next }
+            return
+        }
         guard let location = book?.location else { return }
         let resolved = await store.resolve(for: location)
         let global = await store.global()
         guard current == generation else { return }
         let previous = settings
         let previousGlobal = self.global
-        let next = resolved.applying(bookLayer)
-        self.resolved = resolved
+        var layer = resolved
+        for field in Self.displayModeFields where keepingDisplayMode || !field.isChanged(base, resolved) { field.copy(self.resolved, &layer) }
+        base = resolved
+        self.resolved = layer
         self.global = global
+        let next = effectiveSettings()
         settings = next
         if Self.onlyDisplayAppearanceChanged(from: previous, to: next),
            previousGlobal.prefetch == global.prefetch,

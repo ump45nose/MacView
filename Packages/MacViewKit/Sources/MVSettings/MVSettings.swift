@@ -385,6 +385,8 @@ public struct BookMemory: Codable, Sendable, Hashable {
 
 public enum SettingsChange: Sendable, Equatable {
     case global
+    /// 全局变化来自 `rememberDisplayMode`：浏览窗口里切换的显示模式成了默认。随后总会再发一次 `.global`。
+    case displayModeRemembered
     case pathRules
     case profiles
     /// 设置文件解析失败；仍沿用上一份可用的配置。
@@ -399,6 +401,9 @@ public protocol SettingsStore: Sendable {
     func relocateBookMemory(from source: Location, to target: Location) async
     func global() async -> GlobalSettings
     func updateGlobal(_ change: @Sendable (inout GlobalSettings) -> Void) async throws
+    /// 把浏览窗口里刚切换的显示模式并入全局默认，下一本没有单独设置的书沿用它。
+    /// 与现值相同时不写入；写入后先发 `.displayModeRemembered`，再发 `.global`，已打开的书据此保持现状。
+    func rememberDisplayMode(_ mode: BookSettings) async throws
     func pathRules() async -> [PathRule]
     func updatePathRules(_ change: @Sendable (inout [PathRule]) -> Void) async throws
     func profiles() async -> [DisplayProfile]

@@ -765,6 +765,10 @@ final class LibraryConfirmBanner: NSView {
 final class LibraryTableView: NSTableView {
     var onContextMenu: ((Int?) -> NSMenu?)?
 
+    override func keyDown(with event: NSEvent) {
+        if event.isPageTurnKey { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func menu(for event: NSEvent) -> NSMenu? {

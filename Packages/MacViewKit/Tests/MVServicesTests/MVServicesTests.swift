@@ -1428,6 +1428,7 @@ private final class ShutdownDelaySettings: SettingsStore {
     func relocateBookMemory(from source: Location, to target: Location) async { await base.relocateBookMemory(from: source, to: target) }
     func global() async -> GlobalSettings { await base.global() }
     func updateGlobal(_ change: @Sendable (inout GlobalSettings) -> Void) async throws { try await base.updateGlobal(change) }
+    func rememberDisplayMode(_ mode: BookSettings) async throws { try await base.rememberDisplayMode(mode) }
     func pathRules() async -> [PathRule] { await base.pathRules() }
     func updatePathRules(_ change: @Sendable (inout [PathRule]) -> Void) async throws { try await base.updatePathRules(change) }
     func profiles() async -> [DisplayProfile] { await base.profiles() }

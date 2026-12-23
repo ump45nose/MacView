@@ -137,7 +137,7 @@ struct BrowseSettingsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
-                    Text("新打开的书使用这些默认值。书的设置优先于路径规则，路径规则优先于这里。")
+                    Text("没有单独设置过的书使用这些默认值。在主窗口里切换浏览方式、单双页或缩放，也会改这里的默认。书的设置优先于路径规则，路径规则优先于这里。")
                         .font(.system(size: 12))
                         .foregroundStyle(Color(nsColor: Theme.text2))
                     Spacer()
@@ -226,7 +226,7 @@ struct DisplaySettingsPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("这里同样是默认值；在主窗口“显示”里的改动只作用于当前书。")
+                Text("这里同样是默认值。在主窗口切换缩放会一并改这里；“显示”里的其他改动只作用于当前书。")
                     .font(.system(size: 12))
                     .foregroundStyle(Color(nsColor: Theme.text2))
                 SettingsSection(title: String(localized: "双页")) {

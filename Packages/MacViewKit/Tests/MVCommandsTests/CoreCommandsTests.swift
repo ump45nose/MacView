@@ -7,9 +7,13 @@ import Testing
     #expect(BindingResolver.conflicts(in: bindings).isEmpty)
     var resolver = BindingResolver(bindings: bindings)
     let start = ContinuousClock.now
-    #expect(resolver.feed(KeyChord("Right"), scope: .viewer, at: start) == .command(.frameNext, nil))
-    #expect(resolver.feed(KeyChord("Space"), scope: .viewer, at: start) == .command(.frameNext, nil))
-    #expect(resolver.feed(KeyChord("Space", modifiers: .shift), scope: .viewer, at: start) == .command(.framePrevious, nil))
+    // 焦点在书架或页面列表时也能翻页；左右键按画面方向，空格按阅读顺序。
+    for scope in [InputScope.viewer, .list] {
+        #expect(resolver.feed(KeyChord("Right"), scope: scope, at: start) == .command(.frameRight, nil))
+        #expect(resolver.feed(KeyChord("Left"), scope: scope, at: start) == .command(.frameLeft, nil))
+        #expect(resolver.feed(KeyChord("Space"), scope: scope, at: start) == .command(.frameNext, nil))
+        #expect(resolver.feed(KeyChord("Space", modifiers: .shift), scope: scope, at: start) == .command(.framePrevious, nil))
+    }
     #expect(resolver.feed(KeyChord("Right", modifiers: .option), scope: .viewer, at: start) == .command(.pageNext, nil))
     #expect(resolver.feed(KeyChord("o", modifiers: .command), scope: .global, at: start) == .command(.fileOpen, nil))
     #expect(resolver.feed(KeyChord("f", modifiers: [.control, .command]), scope: .viewer, at: start) == .command(.fullScreenToggle, nil))

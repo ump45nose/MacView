@@ -213,8 +213,11 @@ final class DockSelfTest {
         log.check(dock.isOnScreen(.left) && dock.isOnScreen(.right), "窗口 1 重新显示两个面板")
         await fullScreen(first, on: true)
         log.check(!dock.isOnScreen(.left) && !dock.isOnScreen(.right), "全屏时停靠区隐藏")
-        // 折叠的区在边缘各留一条 1 点的分隔线。
-        log.check(abs(first.viewer.frame.width - dock.bounds.width) <= 2, "主视图占满宽度：\(first.viewer.frame.width) / \(dock.bounds.width)")
+        let screenSize = window.screen?.frame.size ?? .zero
+        log.check(first.viewer.bounds.size == window.frame.size && window.frame.width == screenSize.width, "全屏时主视图占满窗口：\(first.viewer.bounds.size) / \(window.frame.size)")
+        log.check(first.content.statusBar.isHidden, "全屏时状态栏收起")
+        first.content.statusBar.showMessage("x")
+        log.check(!first.content.statusBar.isHidden && first.viewer.bounds.size == window.frame.size, "有消息时状态栏盖在底部，不挤画面")
         let beforeToggle = dock.dockLayout
         log.check(first.dockToggles[.left]?.isEnabled == true && first.dockToggles[.left]?.state == .on, "全屏自动隐藏时开关可用，按下态不变")
         first.dockToggles[.left]?.performClick(nil)

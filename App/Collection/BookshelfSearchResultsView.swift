@@ -261,6 +261,7 @@ final class SearchResultsTableView: NSTableView, InputScoped {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if mods.isEmpty, event.specialKey == .carriageReturn || event.specialKey == .enter { onReturn?(); return }
         if mods.isEmpty, event.keyCode == 53 { onEscape?(); return }
+        if event.isPageTurnKey { nextResponder?.keyDown(with: event); return }
         super.keyDown(with: event)
     }
     override func menu(for event: NSEvent) -> NSMenu? {

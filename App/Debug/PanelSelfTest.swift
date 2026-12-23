@@ -250,6 +250,11 @@ final class PanelSelfTest {
         await click(row: 1, in: listView, window: window)
         await settle()
         log.check(controller.session.currentPage == 1, "点击页面列表的行翻到那一页：\(controller.session.currentPage)")
+        // 焦点留在列表里，← 和空格照样翻页。
+        await SelfTestSupport.sendKey(123, in: window)
+        log.check(controller.session.currentPage == 0, "焦点在列表时 ← 翻到上一页：\(controller.session.currentPage)")
+        await SelfTestSupport.sendKey(49, in: window)
+        log.check(controller.session.currentPage == 1, "焦点在列表时空格翻到下一页：\(controller.session.currentPage)")
 
         // 上一层：目录变成 shelf 的父目录，这个层级里只有 shelf 一本。
         bookshelf.goUp()

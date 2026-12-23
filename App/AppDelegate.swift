@@ -134,7 +134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             configureContextMenuProvider()
             let dispatcher = CommandDispatcher(registry: services.commands)
             dispatcher.onDisabledCommand = { [weak self] id, controller in
-                self?.metadataWriter?.handleDisabledCommand(id, in: controller) ?? false
+                if id == .bookNext || id == .bookPrevious, let controller, controller.session.isVirtualBook {
+                    controller.content.statusBar.showMessage(String(localized: "播放列表没有上一本和下一本"))
+                    return true
+                }
+                return self?.metadataWriter?.handleDisabledCommand(id, in: controller) ?? false
             }
             self.dispatcher = dispatcher
             let dock = DockCoordinator(
@@ -357,6 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !Task.isCancelled else { return }
                 switch change {
                 case .global: setFileProblem("settings.json", nil)
+                case .displayModeRemembered: break // 随后的 .global 会处理。
                 case .pathRules: setFileProblem("path-rules.json", nil)
                 case .profiles:
                     setFileProblem("profiles.json", nil)

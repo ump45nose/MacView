@@ -10,6 +10,8 @@ public final class FileSettingsStore: SettingsStore {
         var pending: [Location: BookMemory] = [:]
         var observers: [UUID: AsyncStream<SettingsChange>.Continuation] = [:]
         var errors: [String: String] = [:]
+        /// 正在写入的全局变化来自 `rememberDisplayMode`；只在 settings.json 的串行队列上置位和取走。
+        var remembersDisplayMode = false
         var timer: (any DispatchSourceTimer)?
     }
 
@@ -86,6 +88,20 @@ public final class FileSettingsStore: SettingsStore {
 
     public func updateGlobal(_ change: @Sendable (inout GlobalSettings) -> Void) async throws {
         try await settings.update(change)
+    }
+
+    public func rememberDisplayMode(_ mode: BookSettings) async throws {
+        let current = settings.value().defaultBook
+        guard current.applying(mode) != current else { return }
+        do {
+            try await settings.update { [self] global in
+                global.defaultBook = global.defaultBook.applying(mode)
+                state.withLock { $0.remembersDisplayMode = true }
+            }
+        } catch {
+            state.withLock { $0.remembersDisplayMode = false }
+            throw error
+        }
     }
 
     public func pathRules() async -> [PathRule] { rules.value() }
@@ -193,6 +209,10 @@ public final class FileSettingsStore: SettingsStore {
             switch document {
             case .reloaded: current.errors.removeValue(forKey: file); event = change
             case let .fileError(message): current.errors[file] = message; event = .fileError(file: file, message: message)
+            }
+            if event == .global, current.remembersDisplayMode {
+                current.remembersDisplayMode = false
+                for observer in current.observers.values { observer.yield(.displayModeRemembered) }
             }
             for observer in current.observers.values { observer.yield(event) }
         }

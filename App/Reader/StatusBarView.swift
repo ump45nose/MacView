@@ -59,6 +59,9 @@ final class StatusBarView: NSView, NSTextFieldDelegate {
     var onJump: ((Int) -> Void)?
     /// 跳转输入结束，焦点应回到页面。
     var onJumpEnd: (() -> Void)?
+    /// 消息、进度或页码输入出现、消失；全屏时内容视图据此露出状态栏。
+    var onAttentionChange: (() -> Void)?
+    var needsAttention: Bool { isJumping || !progressRow.isHidden || !messageLabel.isHidden }
 
     init(serviceBadge: String, badgeToolTip: String) {
         super.init(frame: .zero)
@@ -173,23 +176,35 @@ final class StatusBarView: NSView, NSTextFieldDelegate {
     func showMessage(_ text: String) {
         messageTask?.cancel()
         messageLabel.stringValue = text; messageLabel.alphaValue = 1; messageLabel.isHidden = !progressRow.isHidden
+        onAttentionChange?()
         messageTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(5))
             guard let self, !Task.isCancelled else { return }
             await NSAnimationContext.runAnimationGroup { $0.duration = 0.4; self.messageLabel.animator().alphaValue = 0 }
             guard !Task.isCancelled else { return }
             self.messageLabel.stringValue = ""; self.messageLabel.isHidden = true; self.messageLabel.alphaValue = 1
+            self.onAttentionChange?()
         }
+    }
+
+    /// 正显示的还是这条时立即清掉。
+    func clearMessage(_ text: String) {
+        guard messageLabel.stringValue == text else { return }
+        messageTask?.cancel()
+        messageLabel.stringValue = ""; messageLabel.isHidden = true
+        onAttentionChange?()
     }
 
     func showProgress(_ text: String, fraction: Double?, onCancel: @escaping () -> Void) {
         progressLabel.stringValue = text; progressBar.fraction = fraction ?? 0; onCancelProgress = onCancel
         messageLabel.isHidden = true; progressRow.isHidden = false
+        onAttentionChange?()
     }
 
     func hideProgress() {
         progressRow.isHidden = true; progressLabel.stringValue = ""; progressBar.fraction = 0; onCancelProgress = nil
         if !messageLabel.stringValue.isEmpty { messageLabel.isHidden = false }
+        onAttentionChange?()
     }
 
     @objc private func cancelProgressClicked(_ sender: Any?) { onCancelProgress?() }
@@ -224,6 +239,8 @@ final class StatusBarView: NSView, NSTextFieldDelegate {
         position.isHidden = true
         jumpViews.forEach { $0.isHidden = false }
         jumpField.stringValue = String(current)
+        // 输入框要先露出来才能取得焦点。
+        onAttentionChange?()
         window?.makeFirstResponder(jumpField)
         jumpField.currentEditor()?.selectAll(nil)
     }
@@ -233,6 +250,7 @@ final class StatusBarView: NSView, NSTextFieldDelegate {
         jumpViews.forEach { $0.isHidden = true }
         position.isHidden = false
         onJumpEnd?()
+        onAttentionChange?()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

@@ -678,6 +678,8 @@ private final class CollectionTable: NSTableView, InputScoped {
     override func keyDown(with event: NSEvent) {
         if event.specialKey == .carriageReturn || event.specialKey == .enter, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
             onReturn?()
+        } else if event.isPageTurnKey {
+            nextResponder?.keyDown(with: event)
         } else {
             super.keyDown(with: event)
         }

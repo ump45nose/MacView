@@ -44,6 +44,10 @@ final class ReaderContentView: NSView {
     private let mainView: NSView
     private let topBackdrop = NSView()
     private var topInsetConstraint: NSLayoutConstraint!
+    /// 主视图底边：平时在状态栏上沿，全屏时到窗口底边。
+    private var mainAboveStatus: NSLayoutConstraint!
+    private var mainToBottom: NSLayoutConstraint!
+    private var isFullScreen = false
     private let banners = NSStackView()
     private let volumeBanner = VolumeStatusView()
     /// 按文件各一条。
@@ -75,6 +79,8 @@ final class ReaderContentView: NSView {
         emptyBanners.priority = .init(1)
         let topInset = banners.topAnchor.constraint(equalTo: topAnchor, constant: 0)
         topInsetConstraint = topInset
+        mainAboveStatus = mainView.bottomAnchor.constraint(equalTo: statusBar.topAnchor)
+        mainToBottom = mainView.bottomAnchor.constraint(equalTo: bottomAnchor)
         NSLayoutConstraint.activate([
             topBackdrop.leadingAnchor.constraint(equalTo: leadingAnchor),
             topBackdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -87,17 +93,32 @@ final class ReaderContentView: NSView {
             mainView.leadingAnchor.constraint(equalTo: leadingAnchor),
             mainView.trailingAnchor.constraint(equalTo: trailingAnchor),
             mainView.topAnchor.constraint(equalTo: banners.bottomAnchor),
-            mainView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            mainAboveStatus,
             statusBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForDraggedTypes([.fileURL])
+        statusBar.onAttentionChange = { [weak self] in self?.updateStatusBar() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 全屏时主视图占满窗口；状态栏收起，只在有消息、进度或输入页码时盖在底部。
+    func setFullScreen(_ fullScreen: Bool) {
+        guard isFullScreen != fullScreen else { return }
+        isFullScreen = fullScreen
+        (fullScreen ? mainAboveStatus : mainToBottom).isActive = false
+        (fullScreen ? mainToBottom : mainAboveStatus).isActive = true
+        updateStatusBar()
+    }
+
+    private func updateStatusBar() {
+        statusBar.isHidden = isFullScreen && !statusBar.needsAttention
+        statusBar.appearance = isFullScreen ? NSAppearance(named: .darkAqua) : nil
     }
 
     /// 为多标签时的原生标签栏在顶部留出高度，并在该区域绘制实色底。

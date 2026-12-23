@@ -12,8 +12,8 @@ import Testing
 @MainActor struct ReadingSessionTests {
     let tree = MockTree(nodes: [.book("A", pages: 100), .book("B", pages: 8)])
 
-    func setup(global: GlobalSettings = .default, memories: [BookMemory] = []) -> (ReaderSession, MockSettingsStore, MockImagePipeline) {
-        let environment = MockEnvironment(MockOptions(tree: tree, timing: .instant))
+    func setup(tree custom: MockTree? = nil, global: GlobalSettings = .default, memories: [BookMemory] = []) -> (ReaderSession, MockSettingsStore, MockImagePipeline) {
+        let environment = MockEnvironment(MockOptions(tree: custom ?? tree, timing: .instant))
         let store = MockSettingsStore(global: global, memories: memories)
         let pipeline = MockImagePipeline(environment: environment)
         let session = ReaderSession(loader: MockBookLoader(environment: environment), settings: store, bookshelf: MockBookshelf(environment: environment), pipeline: pipeline)
@@ -83,6 +83,106 @@ import Testing
         }
         #expect(session.settings.pageMode == .single)
         #expect(await store.bookMemory(for: tree.location("A"))?.settings.pageMode == nil)
+    }
+
+    @Test("切换的显示模式记在当前书，也成为下一本的默认；单独设过的书不变")
+    func displayModeCarriesOver() async throws {
+        let tree = MockTree(nodes: [.book("A", pages: 6), .book("B", pages: 6), .book("C", pages: 6)])
+        let kept = BookMemory(book: tree.location("B"), settings: BookSettings(browseMode: .paged, pageMode: .double), lastPage: nil, lastPageIndex: 0)
+        let environment = MockEnvironment(MockOptions(tree: tree, timing: .instant))
+        let store = MockSettingsStore(memories: [kept])
+        let session = ReaderSession(loader: MockBookLoader(environment: environment), settings: store, bookshelf: MockBookshelf(environment: environment), pipeline: MockImagePipeline(environment: environment))
+        await session.open(tree.location("A"), at: nil)
+        session.switchDisplayMode(BookSettings(browseMode: .verticalStrip))
+        session.switchDisplayMode(BookSettings(scaleMode: .fitHeight))
+        session.update { $0.direction = .rightToLeft }
+        // 不等写入完成就打开下一本，也要用上新默认。
+        await session.open(tree.location("C"), at: nil)
+        #expect(session.settings.browseMode == .verticalStrip && session.settings.scaleMode == .fitHeight)
+        #expect(session.settings.direction == .leftToRight)
+        #expect(await store.global().defaultBook.browseMode == .verticalStrip)
+        #expect(await store.bookMemory(for: tree.location("A"))?.settings.browseMode == .verticalStrip)
+        await session.open(tree.location("B"), at: nil)
+        #expect(session.settings.browseMode == .paged && session.settings.pageMode == .double)
+        #expect(session.settings.scaleMode == .fitHeight)
+        await session.open(tree.location("A"), at: nil)
+        #expect(session.settings.direction == .rightToLeft)
+    }
+
+    @Test("别的窗口切换模式不影响已打开的书；设置里真正改默认仍立即生效")
+    func openBooksKeepDisplayMode() async throws {
+        let (first, store, pipeline) = setup()
+        let environment = MockEnvironment(MockOptions(tree: tree, timing: .instant))
+        let second = ReaderSession(loader: MockBookLoader(environment: environment), settings: store, bookshelf: MockBookshelf(environment: environment), pipeline: pipeline)
+        await first.open(tree.location("A"), at: nil)
+        await second.open(tree.location("B"), at: nil)
+        first.switchDisplayMode(BookSettings(browseMode: .waterfall))
+        await first.flush()
+        // 无关的全局改动会让会话重新解析，仍要保持现状。
+        try await store.updateGlobal { $0.defaultBook.direction = .rightToLeft }
+        await eventually { second.settings.direction == .rightToLeft }
+        #expect(second.settings.browseMode == .paged)
+        // 翻页触发的保存同样会重新解析。
+        second.go(.nextFrame)
+        await eventually(attempts: 1000) { await store.bookMemory(for: tree.location("B")) != nil }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(second.settings.browseMode == .paged)
+        try await store.updateGlobal { $0.defaultBook.browseMode = .horizontalStrip }
+        await eventually { second.settings.browseMode == .horizontalStrip }
+        #expect(second.settings.browseMode == .horizontalStrip)
+        #expect(first.settings.browseMode == .waterfall)
+    }
+
+    @Test("空窗口选的模式和设置带进第一本书，书自己记过的优先")
+    func emptyWindowCarriesSettings() async throws {
+        let kept = BookMemory(book: tree.location("B"), settings: BookSettings(direction: .leftToRight), lastPage: nil, lastPageIndex: 0)
+        for (name, direction) in [("A", ReadingDirection.rightToLeft), ("B", .leftToRight)] {
+            let (session, _, _) = setup(memories: [kept])
+            session.switchDisplayMode(BookSettings(browseMode: .waterfall))
+            session.update { $0.direction = .rightToLeft; $0.firstPageSingle = false }
+            #expect(session.settings.browseMode == .waterfall)
+            await session.open(tree.location(name), at: nil)
+            #expect(session.settings.browseMode == .waterfall)
+            #expect(session.settings.direction == direction)
+            #expect(session.settings.firstPageSingle == false)
+        }
+    }
+
+    @Test("空窗口显示全局默认")
+    func emptyWindowShowsDefaults() async {
+        var global = GlobalSettings.default
+        global.defaultBook.browseMode = .verticalStrip
+        let (session, _, _) = setup(global: global)
+        await eventually { session.settings.browseMode == .verticalStrip }
+        #expect(session.settings.browseMode == .verticalStrip)
+    }
+
+    @Test("瀑布流里临时看单张：不改书和默认，返回时停在当前页；切换浏览方式即结束")
+    func peek() async throws {
+        let (session, store, _) = setup()
+        await session.open(tree.location("A"), at: nil)
+        session.switchDisplayMode(BookSettings(browseMode: .waterfall))
+        session.beginPeek()
+        session.go(.index(7))
+        #expect(session.isPeeking && session.settings.browseMode == .paged)
+        session.go(.nextFrame)
+        // 临时看图中切单双页，书仍是瀑布流。
+        session.switchDisplayMode(BookSettings(pageMode: .double))
+        #expect(session.isPeeking && session.settings.pageMode == .double)
+        await session.flush()
+        #expect(await store.bookMemory(for: tree.location("A"))?.settings.browseMode == .waterfall)
+        #expect(await store.global().defaultBook.browseMode == .waterfall)
+        session.endPeek()
+        #expect(!session.isPeeking && session.settings.browseMode == .waterfall && session.currentPage == 8)
+        session.beginPeek()
+        session.switchDisplayMode(BookSettings(browseMode: .paged))
+        #expect(!session.isPeeking && session.settings.browseMode == .paged)
+        session.beginPeek()
+        #expect(!session.isPeeking)
+        session.switchDisplayMode(BookSettings(browseMode: .waterfall))
+        session.beginPeek()
+        await session.open(tree.location("B"), at: nil)
+        #expect(!session.isPeeking && session.settings.browseMode == .waterfall)
     }
 
     @Test("flush 不等去抖就保存最新页和书设置，并取消旧的待保存快照")
@@ -175,6 +275,25 @@ import Testing
         #expect(session.book?.location == tree.location("B"))
         await session.openNeighborBook(.backward, sort: SortSpec(key: .name))
         #expect(session.book?.location == tree.location("A"))
+    }
+
+    @Test("切相邻书时跳过没有图片的文件夹，一路都没有时留在原书")
+    func neighborSkipsEmptyFolders() async throws {
+        let deep = MockTree(nodes: [
+            .book("A", pages: 1), .directory("B", [.book("甲", pages: 1), .book("乙", pages: 1)]), .directory("C", []),
+            .book("D", pages: 1), .directory("E", [.book("甲", pages: 1), .book("乙", pages: 1)]),
+        ])
+        let (session, _, _) = setup(tree: deep)
+        let byName = SortSpec(key: .name)
+        await session.open(deep.location("A"), at: nil)
+        #expect(try await session.neighborBook(.forward, sort: byName)?.skipped == 2)
+        #expect(await session.openNeighborBook(.forward, sort: byName) == .opened(skipped: 2))
+        #expect(session.book?.location == deep.location("D"))
+        #expect(await session.openNeighborBook(.forward, sort: byName) == .noMore)
+        #expect(session.book?.location == deep.location("D"))
+        #expect(session.loadError == nil)
+        #expect(await session.openNeighborBook(.backward, sort: byName) == .opened(skipped: 2))
+        #expect(await session.openNeighborBook(.backward, sort: byName) == .noMore)
     }
 
     @Test("分页原始字节、整书缩略图/元数据与三种连续模式的可见范围预取")

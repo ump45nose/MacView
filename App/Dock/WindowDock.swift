@@ -39,6 +39,8 @@ final class WindowDock: NSView, NSSplitViewDelegate {
     private var dropTarget: DockTarget?
     private(set) var isAutoHiding = false
     private(set) var revealed: Set<DockEdge> = []
+    /// 由命令浮出的区：在这之前，鼠标还没移进去也不收回。
+    private var revealGrace: [DockEdge: ContinuousClock.Instant] = [:]
     private var monitor: Any?
 
     init(coordinator: DockCoordinator, mainView: NSView) {
@@ -117,6 +119,8 @@ final class WindowDock: NSView, NSSplitViewDelegate {
             hosts[edge]!.isHidden = isAutoHiding || !dockLayout.isShowing(edge)
         }
         isApplyingSizes = true
+        outer.hidesDividers = isAutoHiding
+        center.hidesDividers = isAutoHiding
         outer.adjustSubviews()
         center.adjustSubviews()
         isApplyingSizes = false
@@ -353,8 +357,12 @@ final class WindowDock: NSView, NSSplitViewDelegate {
     func autoHideMouseMoved(to windowPoint: NSPoint) {
         guard isAutoHiding else { return }
         let point = convert(windowPoint, from: nil)
-        for edge in revealed where !concealRegion(edge).contains(point) && NSEvent.pressedMouseButtons == 0 {
-            conceal(edge)
+        for edge in revealed {
+            if concealRegion(edge).contains(point) {
+                revealGrace[edge] = nil
+            } else if NSEvent.pressedMouseButtons == 0, revealGrace[edge].map({ $0 < .now }) ?? true {
+                conceal(edge)
+            }
         }
         for edge in DockEdge.allCases where dockLayout.isShowing(edge) && !revealed.contains(edge) {
             let near = switch edge {
@@ -365,6 +373,13 @@ final class WindowDock: NSView, NSSplitViewDelegate {
             }
             if near { reveal(edge) }
         }
+    }
+
+    /// 全屏时让面板所在的区先浮出来，留出几秒把鼠标移过去；不在全屏时没有作用。
+    func revealTemporarily(_ panel: PanelID) {
+        guard isAutoHiding, let edge = DockEdge.allCases.first(where: { dockLayout[$0].panels.contains(panel) }), dockLayout.isShowing(edge) else { return }
+        if !revealed.contains(edge) { reveal(edge) }
+        revealGrace[edge] = .now + .seconds(4)
     }
 
     private func revealFrame(_ edge: DockEdge) -> NSRect {
@@ -400,6 +415,7 @@ final class WindowDock: NSView, NSSplitViewDelegate {
         let area = areas[edge]!
         let host = hosts[edge]!
         revealed.remove(edge)
+        revealGrace[edge] = nil
         area.shadow = nil
         host.addSubview(area)
         area.frame = host.bounds

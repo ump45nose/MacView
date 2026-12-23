@@ -77,7 +77,9 @@ final class InputSelfTest {
             await checkContinuousModeRightGestureAndMenu(controller, window: window)
             await checkClickZonesAndDragExclusion(controller, window: window)
             try await checkWheelDispatchAndCustomBinding(controller, window: window)
+            // 按键会让系统往“窗口”菜单里加自己的项，放在核对菜单之后。
             try await checkMenusCustomizationAndReload(controller, window: window)
+            await checkScrollTurnsPages(controller, window: window)
             try await checkToolbarAndLayoutSchemes(controller, window: window)
         } catch {
             log.check(false, "输入自检异常：\(error)")
@@ -407,6 +409,80 @@ final class InputSelfTest {
         log.check(controller.session.currentFrame == panFrameBefore, "C2.2 未改绑定放大后鼠标滚轮平移不翻页：\(controller.session.currentFrame)")
 
         paged.resetTransform()
+        await settle()
+    }
+
+    /// ↑、↓、PageUp、PageDown 与滚轮：没超出时翻页；超出时先滚，到头再翻，往前翻停在上一页底部；翻到头有文字说明。
+    private func checkScrollTurnsPages(_ controller: ReaderWindowController, window: NSWindow) async {
+        let paged = controller.viewer.paged, session = controller.session
+        let center = paged.convert(NSPoint(x: paged.bounds.midX, y: paged.bounds.midY), to: nil)
+        session.update { $0.browseMode = .paged; $0.scaleMode = .fitWindow }
+        await settle()
+        window.makeFirstResponder(controller.viewer)
+        func press(_ key: Int) async {
+            sendKey(key, in: window)
+            await settle()
+        }
+        session.go(.index(1))
+        await settle()
+        for (key, name, expected) in [(kVK_DownArrow, "↓", 2), (kVK_UpArrow, "↑", 1), (kVK_PageDown, "PageDown", 2), (kVK_PageUp, "PageUp", 1)] {
+            await press(key)
+            log.check(session.currentFrame == expected, "没超出视口时按 \(name) 翻页：\(session.currentFrame)")
+        }
+
+        paged.zoom(by: 4)
+        await settle()
+        let start = paged.transform.offset.y
+        await press(kVK_DownArrow)
+        log.check(session.currentFrame == 1 && paged.transform.offset.y < start, "放大后按 ↓ 先往下滚：\(start) → \(paged.transform.offset.y)")
+        for _ in 0..<6 where session.currentFrame == 1 { await press(kVK_PageDown) }
+        log.check(session.currentFrame == 2 && paged.transform.zoom == 1, "滚到底再按 PageDown 到下一页：\(session.currentFrame)")
+
+        // 滚轮连着滚会停在底部，停一下再滚才翻。
+        session.update { $0.keepZoomOnPageTurn = true }
+        session.go(.index(1))
+        await settle()
+        paged.zoom(by: 4)
+        await settle()
+        for _ in 0..<3 { sendMouseWheel(at: center, in: window, deltaY: -200) }
+        let bottom = paged.transform.offset.y
+        log.check(session.currentFrame == 1 && bottom < 0, "放大后滚轮滚到底先停住：第 \(session.currentFrame) 帧，\(bottom)")
+        try? await Task.sleep(for: .milliseconds(350))
+        sendMouseWheel(at: center, in: window, deltaY: -1)
+        await settle()
+        log.check(session.currentFrame == 2 && paged.transform.offset.y > 0, "停一下再滚到下一页，停在顶部：第 \(session.currentFrame) 帧，\(paged.transform.offset.y)")
+        try? await Task.sleep(for: .milliseconds(350))
+        sendMouseWheel(at: center, in: window, deltaY: 1)
+        await settle()
+        log.check(session.currentFrame == 1 && paged.transform.offset.y < 0, "在顶部往上滚回上一页，停在底部：第 \(session.currentFrame) 帧，\(paged.transform.offset.y)")
+        session.update { $0.keepZoomOnPageTurn = false }
+        paged.resetTransform()
+
+        session.go(.last)
+        await settle()
+        session.go(.nextFrame)
+        log.check(controller.content.statusBar.message?.contains(String(localized: "已经是最后一页")) == true, "最后一页再往后有说明：\(controller.content.statusBar.message ?? "无")")
+        // 自带脚本会问“打开下一本？”，选取消。
+        for _ in 0..<100 where window.attachedSheet == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+        await settle()
+        session.go(.first)
+        await settle()
+        session.go(.previousFrame)
+        log.check(controller.content.statusBar.message?.contains(String(localized: "已经是第一页")) == true, "第一页再往前有说明：\(controller.content.statusBar.message ?? "无")")
+
+        // 菜单勾选跟着当前状态走。
+        let browse: [CommandID] = [.browsePaged, .browseWaterfall, .browseVerticalStrip, .browseHorizontalStrip]
+        let menu = NSApp.mainMenu?.item(withTitle: String(localized: "显示"))?.submenu
+        for (index, id) in browse.enumerated() {
+            controller.run(id)
+            await settle()
+            menu?.update()
+            let on = browse.filter { app.menuState(for: $0, in: controller) == .on }
+            let shown = menu?.items.first { $0.title == app.catalog.title(of: id) }?.state
+            log.check(on == [id] && (shown == nil || shown == .on), "浏览方式菜单只勾当前一项（\(index + 1)）：\(on.map(\.rawValue))，菜单项 \(shown.map { "\($0.rawValue)" } ?? "在子菜单里")")
+        }
+        controller.run(.browsePaged)
         await settle()
     }
 

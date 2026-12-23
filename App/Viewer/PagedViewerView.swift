@@ -50,6 +50,13 @@ final class PagedViewerView: NSView, NSDraggingSource {
     /// 虚拟书里某页取图失败：查看器据此重查这一页。
     var onPageFailure: ((Location) -> Void)?
     private(set) var transform = ViewerTransform.identity
+    /// 翻到一页时停在哪里：平常从开头看起；滚着翻页时停在这一页的顶部或底部。
+    private enum Landing { case start, top, bottom }
+    /// 滚着翻页时先记下，页帧换上后取用。
+    private var pendingLanding: Landing?
+    /// 用户还没平移或缩放过；图片尺寸晚到时按它重新摆放。
+    private var landing: Landing?
+    private var edgeTurn = EdgeTurn()
     private(set) var fit = PageFrameFit(pages: [], size: PixelSize(width: 0, height: 0))
     /// 查看器自己探测到的元数据：书的加载没探测成功（或还没轮到）时，当前页不能一直等。
     private var probed: [ContentIdentity: ImageMetadata] = [:]
@@ -152,13 +159,19 @@ final class PagedViewerView: NSView, NSDraggingSource {
         // 不可用的页不显示缓存里的旧图，恢复后重新请求。
         let unavailable = session.isVirtualBook ? session.unavailablePages : []
         for slot in slots { slot.setUnavailable(unavailable.contains(slot.identity.location)) }
+        let previousSize = frameSize
         fit = PageFrameFit.fit(
             frame: PageFrame(elements: elements), pages: pages, viewport: viewportPixels, backingScale: backing, settings: session.settings
         )
         if turned {
-            if !session.settings.keepZoomOnPageTurn { transform = startTransform() } else { transform = transform.clamped(frame: frameSize, viewport: viewport) }
+            let target = pendingLanding ?? .start
+            pendingLanding = nil
+            landing = target
+            transform = placed(at: target)
             awaitingDisplay = true
             onTransformChange?()
+        } else if let landing, frameSize != previousSize {
+            transform = placed(at: landing)
         } else {
             transform = transform.clamped(frame: frameSize, viewport: viewport)
         }
@@ -185,6 +198,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
     func resetTransform() {
         refresh()
         transform = startTransform()
+        landing = .start
         layoutSlots()
         requestImages(immediately: true)
         onTransformChange?()
@@ -194,6 +208,17 @@ final class PagedViewerView: NSView, NSDraggingSource {
     private func startTransform() -> ViewerTransform {
         let room = CGSize(width: max(0, frameSize.width - viewport.width) / 2, height: max(0, frameSize.height - viewport.height) / 2)
         return ViewerTransform(zoom: 1, offset: CGPoint(x: session.settings.direction == .leftToRight ? room.width : -room.width, y: room.height))
+    }
+
+    private func placed(at landing: Landing) -> ViewerTransform {
+        var value = session.settings.keepZoomOnPageTurn ? transform.clamped(frame: frameSize, viewport: viewport) : startTransform()
+        let room = max(0, frameSize.height * value.zoom - viewport.height) / 2
+        switch landing {
+        case .start: break
+        case .top: value.offset.y = room
+        case .bottom: value.offset.y = -room
+        }
+        return value
     }
 
     /// 返回页帧是否换了。页码、拆分部分和文件身份相同才复用。
@@ -720,6 +745,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
     /// 以光标为中心缩放；光标不在视图里时以中心。
     func zoom(by factor: Double, around point: CGPoint? = nil) {
         guard fit.size.width > 0 else { return }
+        landing = nil
         let center = point ?? lastMouse ?? CGPoint(x: bounds.midX, y: bounds.midY)
         transform = transform.zoomed(by: factor, around: devicePoint(center), frame: frameSize, viewport: viewport)
         layoutSlots()
@@ -728,6 +754,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
     }
 
     private func pan(by delta: CGPoint) {
+        if delta != .zero { landing = nil }
         transform = transform.panned(by: delta, frame: frameSize, viewport: viewport)
         layoutSlots()
         requestImages(immediately: false)
@@ -736,6 +763,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
 
     /// 导航图上按比例定位：`fraction` 是视口中心在页帧上的位置。
     private func pan(toFraction fraction: CGPoint) {
+        landing = nil
         let width = frameSize.width * transform.zoom
         let height = frameSize.height * transform.zoom
         let offset = CGPoint(x: (0.5 - fraction.x) * width, y: (0.5 - fraction.y) * height)
@@ -748,8 +776,31 @@ final class PagedViewerView: NSView, NSDraggingSource {
         frameSize.width * transform.zoom > viewport.width + 1
     }
 
-    private var isOverflowing: Bool {
-        isHorizontallyOverflowing || frameSize.height * transform.zoom > viewport.height + 1
+    private var isVerticallyOverflowing: Bool {
+        frameSize.height * transform.zoom > viewport.height + 1
+    }
+
+    private var isOverflowing: Bool { isHorizontallyOverflowing || isVerticallyOverflowing }
+
+    /// 滚到头接着翻页：往后停在下一页的顶部，往前停在上一页的底部。
+    private func turnPage(forward: Bool) {
+        let frame = session.currentFrame
+        pendingLanding = forward ? .top : .bottom
+        session.go(forward ? .nextFrame : .previousFrame)
+        if session.currentFrame == frame { pendingLanding = nil }
+    }
+
+    /// ↑、↓ 滚一段，PageUp、PageDown 滚一屏；到头或图片没有超出视口时翻页。按住不放停在头上，不接着翻。
+    func scroll(down: Bool, byScreen: Bool, isRepeat: Bool) {
+        if isVerticallyOverflowing {
+            if !transform.isAtVerticalEdge(goingDown: down, frame: frameSize, viewport: viewport) {
+                let step = byScreen ? viewport.height * 0.9 : max(viewport.height * 0.15, 60 * backing)
+                pan(by: CGPoint(x: 0, y: down ? -step : step))
+                return
+            }
+            if isRepeat { return }
+        }
+        turnPage(forward: down)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -840,7 +891,7 @@ final class PagedViewerView: NSView, NSDraggingSource {
         (NSApp.delegate as? AppDelegate)?.fileOps?.dragSessionEnded(operation: operation)
     }
 
-    /// 页帧超出视口时平移；没超出时，只有鼠标滚轮（没有相位）翻页，触控板不翻；先按 `InputBindings` 分派滚轮与横扫。
+    /// 页帧超出视口时平移，上下滚到头后按 `EdgeTurn` 翻页；上下没超出时，只有鼠标滚轮（没有相位）翻页，触控板不翻；先按 `InputBindings` 分派滚轮与横扫。
     override func scrollWheel(with event: NSEvent) {
         if let result = onScrollWheel?(event, !isHorizontallyOverflowing) {
             switch result {
@@ -853,12 +904,36 @@ final class PagedViewerView: NSView, NSDraggingSource {
                 break
             }
         }
+        let isVertical = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+        let forward = event.scrollingDeltaY < 0
+        let action = edgeTurn.feed(
+            deltaY: isVertical ? event.scrollingDeltaY : 0,
+            atEdge: isVerticallyOverflowing && transform.isAtVerticalEdge(goingDown: forward, frame: frameSize, viewport: viewport),
+            phase: Self.edgePhase(of: event), time: event.timestamp
+        )
+        switch action {
+        case .ignore: return
+        case .turn:
+            turnPage(forward: forward)
+            return
+        case .pan: break
+        }
         let isMouseWheel = event.phase.isEmpty && event.momentumPhase.isEmpty && !event.hasPreciseScrollingDeltas
-        if isOverflowing {
+        if isMouseWheel, isVertical, !isVerticallyOverflowing {
+            turnPage(forward: forward)
+        } else if isOverflowing {
             let factor = event.hasPreciseScrollingDeltas ? backing : backing * 16
             pan(by: CGPoint(x: event.scrollingDeltaX * factor, y: event.scrollingDeltaY * factor))
-        } else if isMouseWheel, event.scrollingDeltaY != 0 {
-            session.go(event.scrollingDeltaY < 0 ? .nextFrame : .previousFrame)
+        }
+    }
+
+    private static func edgePhase(of event: NSEvent) -> EdgeTurn.Phase {
+        if !event.momentumPhase.isEmpty { return .momentum }
+        switch event.phase {
+        case []: return .wheel
+        case .began, .mayBegin: return .began
+        case .ended, .cancelled: return .ended
+        default: return .changed
         }
     }
 

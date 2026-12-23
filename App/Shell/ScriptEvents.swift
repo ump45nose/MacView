@@ -93,15 +93,12 @@ final class ScriptEvents {
         }
     }
 
-    /// 翻页越界：`pageEnd` 有订阅者时分发事件，否则播放系统提示音保留原有反馈。
-    func notifyPageEnd(direction: NavigationDirection, session: SessionID) {
-        let dispatched = dispatch(.pageEnd, session: session) {
+    /// 翻页越界：返回 `pageEnd` 有没有订阅者接手，没有时由窗口提示。
+    func notifyPageEnd(direction: NavigationDirection, session: SessionID) -> Bool {
+        dispatch(.pageEnd, session: session) {
             [
                 "direction": .string(direction == .forward ? "forward" : "backward"),
             ]
-        }
-        if !dispatched {
-            NSSound.beep()
         }
     }
 

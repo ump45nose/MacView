@@ -47,4 +47,16 @@ struct ViewerTransformTests {
         #expect(ViewerTransform(zoom: 60).zoomed(by: 10, around: .zero, frame: frame, viewport: viewport).zoom == ViewerTransform.zoomRange.upperBound)
         #expect(ViewerTransform(zoom: 0.2).zoomed(by: 0.1, around: .zero, frame: frame, viewport: viewport).zoom == ViewerTransform.zoomRange.lowerBound)
     }
+
+    @Test("往下、往上看到头")
+    func verticalEdge() {
+        let viewport = CGSize(width: 100, height: 100)
+        let tall = CGSize(width: 100, height: 300)
+        #expect(ViewerTransform(offset: CGPoint(x: 0, y: -100)).isAtVerticalEdge(goingDown: true, frame: tall, viewport: viewport))
+        #expect(!ViewerTransform(offset: CGPoint(x: 0, y: -100)).isAtVerticalEdge(goingDown: false, frame: tall, viewport: viewport))
+        #expect(!ViewerTransform(offset: .zero).isAtVerticalEdge(goingDown: true, frame: tall, viewport: viewport))
+        let short = CGSize(width: 300, height: 80)
+        #expect(ViewerTransform().isAtVerticalEdge(goingDown: true, frame: short, viewport: viewport))
+        #expect(ViewerTransform().isAtVerticalEdge(goingDown: false, frame: short, viewport: viewport))
+    }
 }

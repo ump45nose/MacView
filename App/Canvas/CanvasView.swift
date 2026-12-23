@@ -90,6 +90,8 @@ final class CanvasView: NSScrollView {
     var activatesOnSingleClick = false
     /// 方向键移动选中项。关掉时由响应链处理（翻页），上下键滚动一行。
     var arrowKeysMoveSelection = true
+    /// 刚点开过一项时，←、→ 用来翻页；按 ↑、↓ 后改回移动选中项。
+    private var sideArrowsTurnPages = false
     /// 条的末尾：排在最后一项之后、占主方向 `footerLength` 点的视图，加进文档视图。
     var footerView: NSView? {
         didSet {
@@ -1124,6 +1126,7 @@ final class CanvasView: NSScrollView {
             if !flags.contains(.command), !flags.contains(.shift) { select([], focus: nil) }
             return
         }
+        sideArrowsTurnPages = true
         if event.clickCount == 2 {
             (onDoubleClick ?? onActivate)?(index)
             return
@@ -1187,19 +1190,22 @@ final class CanvasView: NSScrollView {
     fileprivate func key(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard flags.isEmpty, let key = event.specialKey else { return false }
+        if !kind.isHorizontal, key == .pageUp || key == .pageDown {
+            scrollVertically(by: contentView.bounds.height * (key == .pageUp ? -0.9 : 0.9))
+            return true
+        }
         if !arrowKeysMoveSelection {
             guard !kind.isHorizontal, key == .upArrow || key == .downArrow else { return false }
-            let line = key == .upArrow ? -verticalLineScroll * 3 : verticalLineScroll * 3
-            contentView.scroll(to: CGPoint(x: 0, y: min(max(contentView.bounds.minY + line, 0), max(0, content.frame.height - contentView.bounds.height))))
-            reflectScrolledClipView(contentView)
+            scrollVertically(by: key == .upArrow ? -verticalLineScroll * 3 : verticalLineScroll * 3)
             return true
         }
         let move: LayoutMove
         switch key {
-        case .upArrow: move = .up
-        case .downArrow: move = .down
-        case .leftArrow: move = .left
-        case .rightArrow: move = .right
+        case .upArrow: move = .up; sideArrowsTurnPages = false
+        case .downArrow: move = .down; sideArrowsTurnPages = false
+        case .leftArrow, .rightArrow:
+            guard !sideArrowsTurnPages else { return false }
+            move = key == .leftArrow ? .left : .right
         case .carriageReturn, .enter:
             if let focus { onActivate?(focus) }
             return focus != nil
@@ -1212,6 +1218,12 @@ final class CanvasView: NSScrollView {
             content.scrollToVisible(frame.insetBy(dx: -spacing, dy: -spacing))
         }
         return true
+    }
+
+    private func scrollVertically(by distance: CGFloat) {
+        let y = min(max(contentView.bounds.minY + distance, 0), max(0, content.frame.height - contentView.bounds.height))
+        contentView.scroll(to: CGPoint(x: contentView.bounds.minX, y: y))
+        reflectScrolledClipView(contentView)
     }
 
     fileprivate func contextMenu(for event: NSEvent) -> NSMenu? {

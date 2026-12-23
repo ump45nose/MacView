@@ -44,6 +44,23 @@ import Testing
     try await settingsWait { document.value() == 5 }
 }
 
+@Test func rememberingDisplayModeMergesDefaultsAndMarksTheChange() async throws {
+    let directory = try SettingsDirectory()
+    let store = try FileSettingsStore(directory: directory.url)
+    let events = ChangeRecorder(store.changes())
+    defer { events.cancel() }
+    // 与现值相同不写文件，也不发通知。
+    try await store.rememberDisplayMode(BookSettings(browseMode: .paged, pageMode: .single))
+    #expect(!FileManager.default.fileExists(atPath: directory.url.appending(path: "settings.json").path))
+    try await store.rememberDisplayMode(BookSettings(browseMode: .waterfall, pageMode: .double))
+    try await store.updateGlobal { $0.defaultBook.scaleMode = .fitWidth }
+    try await settingsWait { events.values.count >= 3 }
+    #expect(events.values == [.displayModeRemembered, .global, .global])
+    let defaults = await store.global().defaultBook
+    #expect(defaults.browseMode == .waterfall && defaults.pageMode == .double && defaults.scaleMode == .fitWidth)
+    #expect(try await FileSettingsStore(directory: directory.url).global().defaultBook == defaults)
+}
+
 @Test func malformedAndFutureDocumentsKeepTheLastGoodValue() async throws {
     let directory = try SettingsDirectory()
     let file = directory.url.appending(path: "layout.json")

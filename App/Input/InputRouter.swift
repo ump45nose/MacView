@@ -8,6 +8,15 @@ protocol InputScoped: NSView {
     var inputScope: InputScope { get }
 }
 
+extension NSEvent {
+    /// 不带修饰键的 ←、→，以及空格、⇧空格：列表不用它们移动选中项，交给窗口翻页。
+    var isPageTurnKey: Bool {
+        let modifiers = modifierFlags.intersection([.command, .option, .control, .shift])
+        if specialKey == .leftArrow || specialKey == .rightArrow { return modifiers.isEmpty }
+        return charactersIgnoringModifiers == " " && modifiers.subtracting(.shift).isEmpty
+    }
+}
+
 /// 一个窗口的按键路由：响应链没有处理的按键转成 KeyChord，连同第一响应者决定的作用域交给 BindingResolver。
 ///
 /// 文本框、弹出层和菜单先在 AppKit 响应链中处理按键，只有走到窗口的 `keyDown` 的才到这里。

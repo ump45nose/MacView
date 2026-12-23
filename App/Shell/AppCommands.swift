@@ -232,16 +232,22 @@ extension AppDelegate {
         (controller(for: session) ?? mainController ?? controllers.first)?.fileOrigin() ?? FileOrigin()
     }
 
+    /// 菜单里带勾选的切换项用名词，说明勾上时是什么；命令清单里的标题是“切换……”。
     func menuTitle(for id: CommandID) -> String? {
-        guard id == .fileDelete, let fileOps else { return nil }
-        return fileOps.deleteTitle(for: activeFileOrigin())
+        switch id {
+        case .fileDelete: return fileOps.map { $0.deleteTitle(for: activeFileOrigin()) }
+        case .pageModeToggle: return String(localized: "双页显示")
+        case .readingDirectionToggle: return String(localized: "右开（从右往左翻）")
+        case .dockLeftToggle: return String(localized: "左侧停靠区")
+        case .dockRightToggle: return String(localized: "右侧停靠区")
+        case .dockBottomToggle: return String(localized: "底部停靠区")
+        default: return DockPanels.builtins.first { $0.toggleCommand == id }?.title
+        }
     }
 
-    func menuState(for id: CommandID) -> NSControl.StateValue? {
+    /// 菜单项前的勾。`controller` 不给时看当前窗口。
+    func menuState(for id: CommandID, in controller: ReaderWindowController? = nil) -> NSControl.StateValue? {
         switch id {
-        case .effectsToggle:
-            guard let controller = mainController ?? controllers.first else { return nil }
-            return controller.effectsEnabled ? .on : .off
         case .windowKeepOnTopToggle:
             return appearance?.current.window.keepOnTop == true ? .on : .off
         case .windowTitleBarAutoHideToggle:
@@ -249,7 +255,8 @@ extension AppDelegate {
         case .windowBorderlessToggle:
             return appearance?.current.window.titleBar == .borderless ? .on : .off
         default:
-            return nil
+            guard let controller = controller ?? mainController ?? controllers.first else { return nil }
+            return controller.menuState(for: id).map { $0 ? .on : .off }
         }
     }
 

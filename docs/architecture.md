@@ -228,7 +228,7 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
   - 宽高比在页面图像加载之前就已确定，所以图像加载后布局不变。
 - Bookshelf：
   - 列出目录下的书，即子文件夹和压缩包；散放的媒体属于所在目录这本书。
-  - 提供相邻书导航和单层穿透。
+  - 提供相邻书导航和单层穿透。`ReaderSession` 切相邻书时跳过没有图片或视频的文件夹（按那本书自己的递归设置判断，看到第一页就停；压缩包不探测，读取失败时照常打开并显示错误），一路都没有时留在原书；竖条末尾的“下一本”用同一个查找。
   - 封面按需解析，并记入目录缓存。
 - PageFrameEngine：
   - 纯函数，输入两项：
@@ -238,10 +238,12 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
   - 参考 NeeView：`NeeView/PageFrames/PageFrameFactory.cs`、`PageFrameElement.cs`，以及 `PageFramesMath/AspectRatioTools.cs`。
 - 连续模式与瀑布流：
   - 连续模式的纵向和横向都按单页排列，横向条的方向由阅读方向决定。
-  - 瀑布流是整本书的砌体视图，点击某页进入分页模式。
+  - 瀑布流是整本书的砌体视图。点击某页用分页临时看这一张：不写书记忆，也不改默认，Esc 回到原来的浏览方式并停在当前页。
 - ReaderSession：`@MainActor @Observable`，每个窗口或标签各一个，负责：
   - 导航与切书。
   - 设置变更：写入书层，去抖后持久化。
+  - 切换显示模式（浏览方式与单双页、缩放模式与固定比例）经 `switchDisplayMode`：写入书层，同时并入全局默认，没有单独设置的书打开时沿用；路径规则仍优先于默认。其他已打开的书保持现状，只有在设置窗口或配置文件里真正改了默认才立即跟随。显示配置和脚本仍走 `update`，只作用于当前书。
+  - 没有打开书的窗口按全局默认显示；这时改过的其他设置带进第一本打开的书，书自己记过的优先。
   - 按浏览模式和位置生成预取计划。
   - 接收前端回报的可见范围（连续和瀑布模式）。
   - 加载轮次：每次 `open` 或 `reloadBook` 开始新一轮加载，`loadID` 递增。前端的页级失败（分页页的元数据探测、连续画布的项、页面列表的行）都属于某一轮加载：新一轮开始时丢掉上一轮的失败并重新请求，上一轮晚到的失败不再记下。这样，任何重开入口（错误页「重试」、书签、来源重试）都不必再点页内「重试」。同一本书「已打开」只在没有 `loadError` 时成立，打开失败的同一位置（带或不带目标页）照常重新加载。
@@ -286,6 +288,7 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
 - 输入路由：
   - 文本框、弹出层和菜单先在 AppKit 响应链里处理按键。
   - 没被处理的按键由 InputRouter 转成 KeyChord，连同作用域（global/viewer/list/textInput）交给 BindingResolver。这样可以避免移植版那种“在弹出层里按方向键却触发了切书”的问题（`portable/docs/known-issues.md` 的 MAC-INPUT-005）。
+  - 默认 →、← 绑 `frame.right`、`frame.left`（按画面方向，竖条里 → 总是往后），空格、⇧空格绑下一帧、上一帧（按阅读顺序）；四者在 viewer 和 list 作用域都有。面板里的列表把这些键交给窗口，从书架点开书后可以直接翻页；网格样式按过 ↑、↓ 后左右键改回移动选中项，书签的左右键仍是收起和展开。
   - 多键序列有超时，等待后续按键时界面显示待定提示。
 - 查看器非键盘输入：
   - `ViewerGestureRecognizer` 挂在 `ViewerContainerView`（分页与连续模式共享），动态读取生效的 `InputBindings`：
@@ -295,7 +298,7 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
 - 菜单与右键：
   - `CommandCatalog` 从 `MenuFile`（`menus.json`）构建主菜单、查看器右键菜单与工具栏模型，缺省回退默认结构；`menus.json` 支持热重载，解析失败时保留上一份可用配置并在界面提示。
   - 决定：用户保存的菜单树和工具栏列表整份替换默认值，不做逐项差异合并（“恢复默认”才拿到新增命令）；键盘与非键盘输入绑定同放 `keybindings.json`，冲突检测和导出只看一份文件。改成差异合并要重写菜单模型的合并与编辑器的保存。
-  - `MenuBuilder` 将模型渲染成 `NSMenu`（主菜单与查看器右键菜单），支持 `MenuNode.dynamic` 动态子菜单（`openWith`、`moveTo`、`copyTo`、`displayProfiles`、`rating`、`layoutSchemes`），单键绑定同步显示为菜单项快捷键。
+  - `MenuBuilder` 将模型渲染成 `NSMenu`（主菜单与查看器右键菜单），支持 `MenuNode.dynamic` 动态子菜单（`openWith`、`moveTo`、`copyTo`、`displayProfiles`、`rating`、`layoutSchemes`），单键绑定同步显示为菜单项快捷键。浏览方式、缩放、排序、停靠区与面板等带状态的命令打勾，状态来自 `ReaderWindowController.menuState(for:)`；带勾的切换项在菜单里用名词标题（`AppDelegate.menuTitle(for:)`）。
   - `ContextMenuProvider` 按命令 ID 或 `DynamicMenuID` 提供查看器右键菜单条目（文件操作、资料库、元数据、显示配置、布局方案注册专门提供者）；未注册专门提供者的命令回退为通用菜单项，执行时经 `CommandRegistry.perform` 并将点中项写入 `CommandContext.selection`。
 
 ### 3.8 前端架构
@@ -332,6 +335,7 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
   - 每个区放一个面板栈（标签页或上下分割），面板可以拖到别的区。
   - 浮动面板全应用只有一份，是共享的 NSPanel，作用于当前活动窗口。
   - 全屏时停靠区自动隐藏，鼠标靠近边缘时浮出。
+  - 全屏只留画面：工具栏、标签栏和菜单栏由系统收起（`willUseFullScreenPresentationOptions`），鼠标碰到屏幕顶部才出现；状态栏收起，只在有消息、进度或输入页码时盖在底部；背景为“自动”、毛玻璃或黑时用纯黑，其他明确选的背景保留；鼠标到底边才浮出 HUD。指针静止 2 秒后连同 HUD 和各个胶囊一起隐藏，移动即恢复。
   - 命名布局方案：`DockCoordinator` 读写 `layout-schemes.json`（v1），对外提供 `saveScheme`、`applyScheme`、`renameScheme(_:to:)`、`deleteScheme(named:)`、`schemesProblem`（解析失败说明，保留上一份有效列表，修好后清零）与 `onSchemesChange` 供设置外观页刷新；`layout.scheme.save` 按名保存当前窗口停靠布局（同名覆盖，缺参数时弹输入框），`layout.scheme.apply` 套用并立即持久化 `layout.json`，`layout.scheme.manage` 打开设置窗口切到外观页并滚动到布局方案节；主菜单“窗口 → 布局方案”经动态子菜单列出已保存方案并在末尾追加“管理布局方案…”。
   - S1-F2 的结论（[报告](reports/S1-F2.md)）：
     - “折叠”就是隐藏：区不占空间，面板与尺寸保留，没有只剩标题条的形态。区头按钮、显示命令、把分隔线拖到边缘，效果相同。
@@ -365,6 +369,9 @@ NeeView 源码位于源码根目录（MacPro 上为 `/Users/yuwk/WorkSpace/Code/
 - 集合组件：列表和详情表格用 NSTableView，网格和瀑布流用画布引擎。
 - 查看器：
   - 分页渲染器负责页帧图层、缩放模式计算、设备像素 1:1、放大镜、翻页时保持缩放与位置，以及以光标为中心缩放。
+  - 分页时没有绑定命令的 ↑、↓ 滚一段，PageUp、PageDown 滚一屏，到头或没超出视口时翻页；竖条和瀑布流的 PageUp、PageDown 滚一屏，横条翻页。这四个键不进快捷键清单，用户绑了命令就按命令走。
+  - 图片上下超出视口时，滚轮和触控板滚到头后由 `EdgeTurn` 判断翻页：滚轮停一下再滚，或到头后接着滚几格；触控板重新起手再推一段，惯性不翻，一次手势最多翻一页。滚着往后翻停在下一页顶部，往前翻停在上一页底部。
+  - 翻到第一页、最后一页，或没有上一本、下一本时，状态栏用文字说明；翻页越界的提示音只在没有脚本订阅 `pageEnd` 时响（自带的“读完询问下一本”只处理最后一页）。
   - 缩放手势结束后，按新的设备像素尺寸重新请求图像；超过上限时请求原图或分块。
   - 视频用 AVPlayerLayer，每个窗口只有一个活动的播放器。
   - 视频悬停预览：画布与视频页共用 `VideoPreviewLoader`（按 `ContentIdentity` 向管线请求 `.near` 预览帧流，代次隔离丢弃旧请求晚到帧）。画廊视频项停留 150 ms 后随光标横向位置切换图块内容、进度线与时间角标，移出恢复封面并取消请求；点击预览中的视频从当前预览时间起播（`CanvasView.previewTime(at:)` → `PagedViewerView.startVideo(at:for:)`）。分页视频页的进度条上方悬停（含上下 6 pt 余量）显示 160 pt 宽预览浮层与等宽时间，夹在视频页边缘内，移出立即隐藏并取消请求；由 `GlobalSettings.videoHoverPreview` 控制，设置「浏览」页「视频」节可切换。
@@ -752,7 +759,7 @@ public struct GlobalSettings: Codable, Sendable, Hashable { public var defaultBo
 extension PathRule { public static func matching(_ rules: [PathRule], for book: Location) -> [PathRule] }   // 越具体越靠后，相同时按原顺序；解析和设置窗口共用
 public struct PathRule: Codable, Sendable { public var id: UUID; public var name: String; public var prefix: Location; public var settings: BookSettings }
 public struct BookMemory: Codable, Sendable { public var book: Location; public var settings: BookSettings; public var lastPage: Location?; public var lastPageIndex: Int?; public var openedAt: Date }
-public enum SettingsChange: Sendable, Equatable { case global, pathRules, profiles, fileError(file: String, message: String) }
+public enum SettingsChange: Sendable, Equatable { case global, pathRules, profiles, fileError(file: String, message: String), displayModeRemembered }   // displayModeRemembered 之后总会再发一次 global
 public protocol SettingsStore: Sendable {
     func resolve(for book: Location) async -> ResolvedBookSettings
     func bookMemory(for book: Location) async -> BookMemory?
@@ -760,6 +767,7 @@ public protocol SettingsStore: Sendable {
     func relocateBookMemory(from source: Location, to target: Location) async
     func global() async -> GlobalSettings
     func updateGlobal(_ change: @Sendable (inout GlobalSettings) -> Void) async throws
+    func rememberDisplayMode(_ mode: BookSettings) async throws   // 并入 defaultBook；与现值相同时不写入
     func pathRules() async -> [PathRule]
     func updatePathRules(_ change: @Sendable (inout [PathRule]) -> Void) async throws
     func profiles() async -> [DisplayProfile]
@@ -893,6 +901,7 @@ public struct PageFrameFit: Sendable, Hashable {   // 查看器与预解码共�
     public func displayTargets(settings: ResolvedBookSettings, maxDecodeLongSide: Int) -> [(element: PageFrameElement, target: DisplayTarget)]
 }
 public enum PageMove: Sendable, Equatable { case nextFrame, previousFrame, nextPage, previousPage, first, last, index(Int) }
+public enum NeighborOutcome: Sendable, Equatable { case opened(skipped: Int), noMore, failed }
 @MainActor @Observable public final class ReaderSession {
     public let id: SessionID
     public init(id: SessionID = SessionID(), loader: any BookLoader, settings: any SettingsStore, bookshelf: any Bookshelf, pipeline: any ImagePipeline)   // 由 CoreServices.makeSession() 调用
@@ -909,8 +918,13 @@ public enum PageMove: Sendable, Equatable { case nextFrame, previousFrame, nextP
     public func playlistChanged(revision: UInt64)   // 序号新于当前快照时重载；快照未到时暂存通知
     public func go(_ move: PageMove)
     public func applyFileChanges(_ changes: [FileChange])   // 组合根转发；递归新增页按平铺顺序插入
-    public func openNeighborBook(_ direction: NavigationDirection, sort: SortSpec) async   // sort 是书架面板当前的排序，与书内页面的排序无关
+    @discardableResult public func openNeighborBook(_ direction: NavigationDirection, sort: SortSpec, willOpen: ((_ skipped: Int) -> Void)? = nil) async -> NeighborOutcome   // sort 是书架面板当前的排序，与书内页面的排序无关；跳过没有图片或视频的文件夹
+    public func neighborBook(_ direction: NavigationDirection, sort: SortSpec) async throws -> (location: Location, skipped: Int)?   // 只找不打开
     public func update(_ change: (inout BookSettings) -> Void)   // 写入书层，去抖后持久化；只改 effects 或 background 时不重排页帧、不重设预取计划
+    public func switchDisplayMode(_ change: BookSettings)   // 只看 browseMode、pageMode、scaleMode、fixedScale；写入书层并成为全局默认，没有书时只改默认
+    public private(set) var isPeeking: Bool
+    public func beginPeek()   // 从瀑布流或连续模式临时用分页看，不写入任何设置
+    public func endPeek()     // 回到原来的浏览方式，停在当前页；打开别的书或切换浏览方式时自动结束
     public func visibleRangeChanged(_ pages: Range<Int>)        // 连续和瀑布模式由前端回报
     public func viewportChanged(_ pixels: PixelSize, backingScale: Double)   // 设备像素；未回报前不预解码
     public var currentPage: Int { get }   // 分页模式下是当前页帧中阅读顺序靠前的一页，连续和瀑布模式下是回报的当前页
@@ -1086,6 +1100,14 @@ public struct ViewerTransform: Sendable, Hashable {
     public func zoomed(by factor: Double, around point: CGPoint, frame: CGSize, viewport: CGSize) -> ViewerTransform   // 光标处的内容不动
     public func panned(by delta: CGPoint, frame: CGSize, viewport: CGSize) -> ViewerTransform
     public func clamped(frame: CGSize, viewport: CGSize) -> ViewerTransform   // 小于视口时居中，大于视口时不留空
+    public func isAtVerticalEdge(goingDown: Bool, frame: CGSize, viewport: CGSize) -> Bool   // 往下或往上看是否到头
+}
+/// 图片上下超出视口时，滚到头之后何时翻页。
+public struct EdgeTurn: Sendable {
+    public enum Phase: Sendable { case wheel, began, changed, ended, momentum }
+    public enum Action: Sendable, Equatable { case pan, turn, ignore }
+    public init()
+    public mutating func feed(deltaY: Double, atEdge: Bool, phase: Phase, time: Double) -> Action
 }
 public enum CollectionLayoutKind: String, Codable, Sendable, CaseIterable { case masonry, grid, verticalStrip, horizontalStrip; public var isHorizontal: Bool { get } }
 public enum LayoutMove: Sendable { case up, down, left, right }

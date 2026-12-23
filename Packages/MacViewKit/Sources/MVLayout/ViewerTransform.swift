@@ -29,6 +29,12 @@ public struct ViewerTransform: Sendable, Hashable {
         ViewerTransform(zoom: zoom, offset: CGPoint(x: offset.x + delta.x, y: offset.y + delta.y)).clamped(frame: frame, viewport: viewport)
     }
 
+    /// 往下（或往上）看是不是已经到头。页帧不比视口高时两头都算到头。
+    public func isAtVerticalEdge(goingDown: Bool, frame: CGSize, viewport: CGSize) -> Bool {
+        let room = max(0, (frame.height * zoom - viewport.height) / 2)
+        return goingDown ? offset.y <= -room + 1 : offset.y >= room - 1
+    }
+
     /// 页帧小于视口的方向居中，大于视口的方向不留空。
     public func clamped(frame: CGSize, viewport: CGSize) -> ViewerTransform {
         func limit(_ value: Double, content: Double, view: Double) -> Double {

@@ -12,11 +12,14 @@ import MVSettings
 @MainActor
 final class ContinuousViewer: NSView {
     private let session: ReaderSession
-    private let bookshelf: any Bookshelf
     let canvas: CanvasView
     private let progress = PillLabel()
     private let scaleLabel = PillLabel()
     private let pageLabel = PillLabel()
+    /// 全屏静止时收起的两个胶囊。
+    var overlaysHidden = false {
+        didSet { for label in [scaleLabel, pageLabel] { label.alphaValue = overlaysHidden ? 0 : 1 } }
+    }
     private let footer = StripFooterView()
     /// 正在定位到的页；定位期间不回报可见范围。
     private var targetPage: Int?
@@ -30,6 +33,8 @@ final class ContinuousViewer: NSView {
     private var failuresLoadID = 0
     private var neighborTask: Task<Void, Never>?
     private var neighborFor: Location?
+    /// 点了末尾的“下一本”。
+    var onOpenNextBook: (() -> Void)?
     /// 瀑布流的列宽，工具栏的滑块和捏合都改它。
     var waterfallExtent = 220.0 {
         didSet {
@@ -50,9 +55,8 @@ final class ContinuousViewer: NSView {
     weak var pluginFilterActivity: PluginFilterActivity?
     var onPluginFilterFailure: ((String, String) -> Void)?
 
-    init(session: ReaderSession, pipeline: any ImagePipeline, settings: any SettingsStore, bookshelf: any Bookshelf) {
+    init(session: ReaderSession, pipeline: any ImagePipeline, settings: any SettingsStore) {
         self.session = session
-        self.bookshelf = bookshelf
         canvas = CanvasView(pipeline: pipeline, settings: settings, kind: .masonry, imageSource: .display)
         super.init(frame: .zero)
         canvas.activatesOnSingleClick = true
@@ -83,9 +87,7 @@ final class ContinuousViewer: NSView {
         canvas.onPluginFilterStateChange = { [weak self] states, failure in
             self?.syncFilterActivity(states, failure: failure)
         }
-        footer.onNext = { [weak self] in
-            Task { await self?.openNext() }
-        }
+        footer.onNext = { [weak self] in self?.onOpenNextBook?() }
         footer.onRetry = { [weak self] in
             guard let self, let current = session.book else { return }
             loadNeighbor(of: current.location)
@@ -313,22 +315,17 @@ final class ContinuousViewer: NSView {
         neighborFor = location
         neighborTask?.cancel()
         footer.reset()
-        let bookshelf = bookshelf
         let sort = session.neighborSort
-        neighborTask = Task { [weak self] in
+        neighborTask = Task { [weak self, session] in
             do {
-                let next = try await bookshelf.neighbor(of: location, .forward, sort: sort)
+                let next = try await session.neighborBook(.forward, sort: sort)
                 guard !Task.isCancelled else { return }
-                self?.footer.showNext(name: next?.name)
+                self?.footer.showNext(name: next?.location.name)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 self?.footer.showFailure(ErrorText.describe(error))
             }
         }
-    }
-
-    private func openNext() async {
-        await session.openNeighborBook(.forward, sort: session.neighborSort)
     }
 }
 

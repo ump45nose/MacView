@@ -74,9 +74,15 @@ final class ReaderWindow: NSWindow {
             editor.keyDown(with: event)
             return
         }
-        if router?.handle(event, in: self, overlay: controller?.inputOverlay) != true {
-            super.keyDown(with: event)
+        if router?.handle(event, in: self, overlay: controller?.inputOverlay) == true { return }
+        if InputRouter.scope(of: firstResponder) == .viewer, controller?.viewer.handleScrollKey(event) == true { return }
+        // Esc 先从临时看的单张回到瀑布流，再按才轮到退出全屏。
+        if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let session = controller?.session, session.isPeeking {
+            session.endPeek()
+            return
         }
+        super.keyDown(with: event)
     }
 
     @objc func undo(_ sender: Any?) { stepUndo(isUndo: true) }
@@ -192,6 +198,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     private var catalog: CommandCatalog
     private let isMock: Bool
     private var openTask: Task<Void, Never>?
+    /// 正显示的“已经是最后一页”之类的说明，换书后就不成立了。
+    private var shownBoundaryMessage: String?
     private let bookTitle = NSTextField(labelWithString: "")
     /// 虚拟书的书名前的“播放列表”标记。
     private let playlistMark = PlaylistMarkView()
@@ -307,6 +315,8 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         session.onBookOpened = { [weak self] location in
             guard let self else { return }
             if restoringBook { restoringBook = false } else { recordOpened?(location) }
+            if let shownBoundaryMessage { content.statusBar.clearMessage(shownBoundaryMessage) }
+            shownBoundaryMessage = nil
             let bookLocation = session.book?.location ?? location
             let pageCount = session.book?.pages.count ?? 0
             scriptEvents?.notifyBookOpened(
@@ -318,11 +328,11 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         }
         session.onBoundaryReached = { [weak self] direction in
             guard let self else { return }
-            if let scriptEvents {
-                scriptEvents.notifyPageEnd(direction: direction, session: session.id)
-            } else {
-                NSSound.beep()
-            }
+            // 有脚本接着处理时不响提示音；自带的脚本只管最后一页，所以文字说明总是显示。
+            if scriptEvents?.notifyPageEnd(direction: direction, session: session.id) != true { NSSound.beep() }
+            let message = boundaryMessage(direction)
+            shownBoundaryMessage = message
+            content.statusBar.showMessage(message)
         }
         chrome.onFullScreenStateChange = { [weak self] isFullScreen in
             guard let self else { return }
@@ -352,6 +362,12 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         router.onPendingChange = { [weak self] pending in self?.pendingView.show(pending) }
         viewer.onOpen = { [weak self] in self?.run(.fileOpen) }
         viewer.onRetryBook = { [weak self] in self?.reopenBook() }
+        viewer.onPeek = { [weak self] in
+            // 全屏时不打扰画面。
+            guard let self, !viewer.isFullScreen else { return }
+            content.statusBar.showMessage(String(localized: "按 Esc 返回刚才的浏览方式"))
+        }
+        viewer.onOpenNextBook = { [weak self] in self?.openNeighbor(.forward) }
         viewer.onConnect = { [weak self] in self?.connectVolume() }
         viewer.onContextMenu = { [weak self] entry in self?.viewerMenu(for: entry) }
         viewer.pluginFilterActivity = pluginFilterActivity
@@ -826,18 +842,18 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         IndexController.shared.startIndexing(folder, services: services)
     }
 
-    /// 在 Finder 中显示这本书。
-    func revealBook() {
+    /// 在书架中显示当前书：露出书架，换到书所在的文件夹并滚到这本书。
+    func revealInBookshelf() {
         guard let location = session.book?.location else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let lease = try await services.sources.provider(for: location).fileLease(for: location)
-                NSWorkspace.shared.activateFileViewerSelecting([lease.url])
-            } catch {
-                presentOpenError(error, url: URL(fileURLWithPath: location.description))
-            }
+        guard location.playlistID == nil else {
+            content.statusBar.showMessage(String(localized: "播放列表没有所在的文件夹"))
+            return
         }
+        guard let parent = location.parent else {
+            content.statusBar.showMessage(String(localized: "这本书没有上一级文件夹"))
+            return
+        }
+        showBookshelf(directory: parent)
     }
 
     func openNeighbor(_ direction: NavigationDirection) {
@@ -845,8 +861,26 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         openTask?.cancel()
         openTask = Task { [weak self] in
             guard let self else { return }
-            await session.openNeighborBook(direction, sort: session.neighborSort)
+            let outcome = await session.openNeighborBook(direction, sort: session.neighborSort) { [weak self] skipped in
+                guard skipped > 0 else { return }
+                self?.content.statusBar.showMessage(String(localized: "跳过了 \(skipped) 个没有图片或视频的文件夹"))
+            }
+            guard outcome == .noMore else { return }
+            content.statusBar.showMessage(direction == .forward ? String(localized: "已经是最后一本书") : String(localized: "已经是第一本书"))
         }
+    }
+
+    /// 翻到头时的说明；能接着看相邻的书时带上快捷键。
+    private func boundaryMessage(_ direction: NavigationDirection) -> String {
+        let command: CommandID = direction == .forward ? .bookNext : .bookPrevious
+        let catalog = (NSApp.delegate as? AppDelegate)?.catalog
+        guard !session.isVirtualBook, let chord = catalog?.menuBinding(for: command)?.sequence.first else {
+            return direction == .forward ? String(localized: "已经是最后一页") : String(localized: "已经是第一页")
+        }
+        let key = KeyMapping.displayName(for: chord)
+        return direction == .forward
+            ? String(localized: "已经是最后一页，按 \(key) 看下一本书")
+            : String(localized: "已经是第一页，按 \(key) 看上一本书")
     }
 
     /// 显示书架并导航到指定目录（供「文件 › 打开来源」使用）。
@@ -870,6 +904,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
             }
             if let shelf = dock.panels[id] as? BookshelfPanel {
                 window?.makeKeyAndOrderFront(nil)
+                dock.revealTemporarily(id)
                 shelf.openDirectory(directory)
             }
         }
@@ -911,14 +946,14 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
-    /// 打开面板：只能选文件夹和压缩包。
+    /// 打开面板：能选文件夹、压缩包，以及图片和视频（打开它所在的文件夹并停在这一张）。
     func chooseBook() {
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
-        panel.message = String(localized: "选择要打开的文件夹或压缩包")
+        panel.message = String(localized: "选择要打开的文件夹、压缩包、图片或视频")
         panel.prompt = String(localized: "打开")
         panel.delegate = self
         panel.beginSheetModal(for: window) { [weak self] response in
@@ -928,7 +963,10 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
-        if case .archive = EntryKind(fileName: url.lastPathComponent) { return true }
+        switch EntryKind(fileName: url.lastPathComponent) {
+        case .archive, .image, .video: return true
+        default: break
+        }
         return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
@@ -960,8 +998,14 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
         dock.coordinator.activate(dock)
     }
 
+    /// 全屏时工具栏、标签栏和菜单栏一起收起，鼠标碰到屏幕顶部才出现。
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideToolbar, .autoHideMenuBar, .autoHideDock]
+    }
+
     func windowWillEnterFullScreen(_ notification: Notification) {
         chrome.willEnterFullScreen()
+        content.setFullScreen(true)
         viewer.setFullScreen(true)
         dock.setAutoHide(true)
     }
@@ -972,6 +1016,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         chrome.didFailToEnterFullScreen()
+        content.setFullScreen(false)
         viewer.setFullScreen(false)
         dock.setAutoHide(false)
     }
@@ -985,6 +1030,7 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     func windowDidExitFullScreen(_ notification: Notification) {
         chrome.didExitFullScreen()
+        content.setFullScreen(false)
         viewer.setFullScreen(false)
     }
 
@@ -1286,15 +1332,9 @@ final class ReaderWindowController: NSWindowController, NSWindowDelegate, NSTool
     private func browseChanged(_ index: Int) {
         switch index {
         case 0:
-            session.update {
-                $0.browseMode = .paged
-                $0.pageMode = .single
-            }
+            session.switchDisplayMode(BookSettings(browseMode: .paged, pageMode: .single))
         case 1:
-            session.update {
-                $0.browseMode = .paged
-                $0.pageMode = .double
-            }
+            session.switchDisplayMode(BookSettings(browseMode: .paged, pageMode: .double))
         case 2: run(.browseWaterfall)
         case 3: run(.browseVerticalStrip)
         default: run(.browseHorizontalStrip)

@@ -57,7 +57,7 @@ final class ContextMenuProvider {
         let item = MenuAction(title) { [weak app, weak window = target.window] in
             app?.dispatcher?.run(id, in: window, scope: .viewer, selection: selection)
         }.item
-        if let state = app.menuState(for: id) {
+        if let state = app.menuState(for: id, in: target.window) {
             item.state = state
         }
         if let chord = app.catalog.menuBinding(for: id)?.sequence.first,

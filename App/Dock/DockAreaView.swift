@@ -5,6 +5,9 @@ import MVLayout
 @MainActor
 final class DockSplitView: NSSplitView {
     override var dividerColor: NSColor { Theme.line }
+    /// 区都收起时不留分隔线。
+    var hidesDividers = false { didSet { if hidesDividers != oldValue { adjustSubviews() } } }
+    override var dividerThickness: CGFloat { hidesDividers ? 0 : super.dividerThickness }
 
     /// 正在跟踪分隔线上的鼠标。
     private var isTrackingMouse = false

@@ -9,6 +9,8 @@ import MVSettings
 @MainActor
 final class ViewerHUD: NSView {
     static let revealDistance = 180.0
+    /// 全屏时鼠标离底边多近才浮出。
+    static let fullScreenRevealDistance = 40.0
     private static let cellCount = 9
     private let session: ReaderSession
     private let pipeline: any ImagePipeline
