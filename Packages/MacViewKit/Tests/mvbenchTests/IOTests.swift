@@ -156,9 +156,11 @@ struct FaultProxyTests {
 
         proxy.set(.drop)
         #expect(receive(from: first, timeout: 2) == "")
-        let refused = try #require(FaultProxy.connect(to: .init(host: "127.0.0.1", port: proxy.ports[0])))
-        defer { close(refused) }
-        #expect(receive(from: refused, timeout: 2) == "")
+        // 新连接马上被重置：可能在 connect 返回之前（连不上），也可能在之后（读到断开）。
+        if let refused = FaultProxy.connect(to: .init(host: "127.0.0.1", port: proxy.ports[0])) {
+            #expect(receive(from: refused, timeout: 2) == "")
+            close(refused)
+        }
 
         proxy.set(.forward)
         let second = try #require(FaultProxy.connect(to: .init(host: "127.0.0.1", port: proxy.ports[0])))
